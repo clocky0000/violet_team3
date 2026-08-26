@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: violet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: violet
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - violet-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d violet"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: violet-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      DB_URL: jdbc:postgresql://postgres:5432/violet
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:3000}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Seoul}
+      APP_ACCESS_TOKEN_SECRET: ${APP_ACCESS_TOKEN_SECRET:-change-me-in-production}
+      APP_ACCESS_TOKEN_TTL_MINUTES: ${APP_ACCESS_TOKEN_TTL_MINUTES:-720}
+      SOLAPI_SMS_ENABLED: ${SOLAPI_SMS_ENABLED:-false}
+      SOLAPI_SMS_PROVIDER: ${SOLAPI_SMS_PROVIDER:-logging}
+      SOLAPI_SMS_API_URL: ${SOLAPI_SMS_API_URL:-https://api.solapi.com/messages/v4/send-many/detail}
+      SOLAPI_SMS_API_KEY: ${SOLAPI_SMS_API_KEY:-}
+      SOLAPI_SMS_API_SECRET: ${SOLAPI_SMS_API_SECRET:-}
+      SOLAPI_SMS_SENDER_PHONE: ${SOLAPI_SMS_SENDER_PHONE:-}
+      SOLAPI_SMS_AUTO_TYPE_DETECT: ${SOLAPI_SMS_AUTO_TYPE_DETECT:-true}
+    ports:
+      - "8080:8080"
+
+volumes:
+  violet-postgres-data:

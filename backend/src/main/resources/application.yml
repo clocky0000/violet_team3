@@ -1,0 +1,41 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/violet}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+
+app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
+  timezone: ${APP_TIMEZONE:Asia/Seoul}
+  access-token-secret: ${APP_ACCESS_TOKEN_SECRET:change-me-in-production}
+  access-token-ttl-minutes: ${APP_ACCESS_TOKEN_TTL_MINUTES:720}
+
+reservation:
+  require-payment-for-approval: ${RESERVATION_REQUIRE_PAYMENT_FOR_APPROVAL:true}
+
+solapi:
+  sms:
+    enabled: ${SOLAPI_SMS_ENABLED:false}
+    provider: ${SOLAPI_SMS_PROVIDER:logging}
+    api-url: ${SOLAPI_SMS_API_URL:https://api.solapi.com/messages/v4/send-many/detail}
+    api-key: ${SOLAPI_SMS_API_KEY:}
+    api-secret: ${SOLAPI_SMS_API_SECRET:}
+    sender-phone: ${SOLAPI_SMS_SENDER_PHONE:}
+    auto-type-detect: ${SOLAPI_SMS_AUTO_TYPE_DETECT:true}
+
+logging:
+  level:
+    com.violet.backend: INFO

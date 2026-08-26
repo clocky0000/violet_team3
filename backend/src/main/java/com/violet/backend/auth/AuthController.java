@@ -1,0 +1,3 @@
+package com.violet.backend.auth;
+import jakarta.validation.Valid; import org.springframework.web.bind.annotation.*;
+@RestController @RequestMapping("/api/auth/sellers") public class AuthController { private final SellerAuthService service; public AuthController(SellerAuthService service){this.service=service;} @PostMapping("/signup/otp") public AuthDtos.SignupOtpResponse signupOtp(@Valid @RequestBody AuthDtos.SignupOtpRequest r){return service.requestSignupOtp(r);} @PostMapping("/signup") public AuthDtos.AuthResponse signup(@Valid @RequestBody AuthDtos.SignupRequest r){return service.signup(r);} @PostMapping("/login") public AuthDtos.AuthResponse login(@Valid @RequestBody AuthDtos.LoginRequest r){return service.login(r);} }

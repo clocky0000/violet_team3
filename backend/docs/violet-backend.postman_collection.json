@@ -1,0 +1,21 @@
+{
+  "info": {"name": "Violet Backend - Screen Flow", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+  "variable": [
+    {"key":"baseUrl","value":"http://localhost:8080"}, {"key":"sellerKey","value":"1"}, {"key":"sellerToken","value":""},
+    {"key":"productId","value":"1"}, {"key":"productOptionId","value":"1"}, {"key":"reservationId","value":"1"},
+    {"key":"orderCode","value":""}, {"key":"customerToken","value":""}, {"key":"changeRequestId","value":"1"}
+  ],
+  "item": [
+    {"name":"Public - Seller page", "request":{"method":"GET","url":"{{baseUrl}}/api/public/sellers/{{sellerKey}}/page"}},
+    {"name":"Public - Availability", "request":{"method":"GET","url":"{{baseUrl}}/api/public/sellers/{{sellerKey}}/availability?productId={{productId}}&productOptionId={{productOptionId}}&date=2026-09-10"}},
+    {"name":"Auth - Seller signup", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"phoneNumber\":\"01012345678\",\"password\":\"Password123!\",\"displayName\":\"상담소\"}"},"url":"{{baseUrl}}/api/auth/sellers/signup"}},
+    {"name":"Auth - Seller login", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"phoneNumber\":\"01012345678\",\"password\":\"Password123!\"}"},"url":"{{baseUrl}}/api/auth/sellers/login"}},
+    {"name":"Seller - Timetable", "request":{"method":"GET","header":[{"key":"Authorization","value":"Bearer {{sellerToken}}"}],"url":"{{baseUrl}}/api/seller/me/timetable?from=2026-09-01&to=2026-09-30"}},
+    {"name":"Seller - Approve reservation", "request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{sellerToken}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"reason\":\"예약 승인\"}"},"url":"{{baseUrl}}/api/seller/me/reservations/{{reservationId}}/approve"}},
+    {"name":"Seller - Reject reservation", "request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{sellerToken}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"reason\":\"해당 시간은 어렵습니다\"}"},"url":"{{baseUrl}}/api/seller/me/reservations/{{reservationId}}/reject"}},
+    {"name":"Customer - Create time reservation", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"productId\":{{productId}},\"productOptionId\":{{productOptionId}},\"customerName\":\"홍길동\",\"contactMethod\":\"카톡\",\"contactValue\":\"kakao-user\",\"notifyPhone\":\"01012345678\",\"reservedDate\":\"2026-09-10\",\"reservedTime\":\"14:00\",\"durationMin\":30,\"topicCode\":\"연애\",\"currentSituation\":\"상담 내용\",\"agreedTerms\":true,\"agreedPrivacy\":true}"},"url":"{{baseUrl}}/api/public/sellers/{{sellerKey}}/reservations"}},
+    {"name":"Customer - Reservation detail", "request":{"method":"GET","url":"{{baseUrl}}/api/public/reservations/{{orderCode}}?token={{customerToken}}"}},
+    {"name":"Customer - Request time change", "request":{"method":"POST","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"type\":\"시간변경\",\"requestedDate\":\"2026-09-11\",\"requestedTime\":\"15:00\",\"reason\":\"일정이 겹쳤습니다\"}"},"url":"{{baseUrl}}/api/public/reservations/{{orderCode}}/change-requests?token={{customerToken}}"}},
+    {"name":"Seller - Change request decision", "request":{"method":"POST","header":[{"key":"Authorization","value":"Bearer {{sellerToken}}"},{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\"decision\":\"승인\",\"reason\":\"변경 승인\"}"},"url":"{{baseUrl}}/api/seller/me/change-requests/{{changeRequestId}}/decision"}}
+  ]
+}

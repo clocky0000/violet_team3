@@ -1,0 +1,3 @@
+package com.violet.backend.seller.domain;
+import jakarta.persistence.*;
+@Entity @Table(name="seller_tag") public class SellerTag { @Id @GeneratedValue(strategy=GenerationType.IDENTITY) @Column(name="tag_id") private Long id; @Column(name="seller_id",nullable=false) private Long sellerId; @Column(nullable=false) private String label; @Column(name="display_order",nullable=false) private Short displayOrder=0; protected SellerTag(){} public static SellerTag create(Long seller,String label,short order){SellerTag t=new SellerTag();t.sellerId=seller;t.label=label;t.displayOrder=order;return t;} public Long getId(){return id;} public String getLabel(){return label;} public Short getDisplayOrder(){return displayOrder;} }
