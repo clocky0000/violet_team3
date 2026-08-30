@@ -36,4 +36,18 @@ public class SellerReservationController {
     public List<PublicDtos.ChangeRequest> changeRequests() { return service.changeRequests(sellerId()); }
     @PostMapping("/change-requests/{changeRequestId}/decision")
     public PublicDtos.ReservationView decide(@PathVariable Long changeRequestId, @Valid @RequestBody ReservationDtos.RequestDecision request) { return service.decideChange(sellerId(), changeRequestId, request.decision(), request.reason()); }
+    @GetMapping("/cancellation-requests")
+    public List<SellerCancellationDtos.RequestView> cancellationRequests(@RequestParam(required = false) String status) {
+        return service.cancellationRequests(sellerId(), status);
+    }
+    @GetMapping("/cancellation-requests/{changeRequestId}")
+    public SellerCancellationDtos.RequestView cancellationDetail(@PathVariable Long changeRequestId) {
+        return service.cancellationDetail(sellerId(), changeRequestId);
+    }
+    @PostMapping("/cancellation-requests/{changeRequestId}/decision")
+    public SellerCancellationDtos.DecisionResponse decideCancellation(
+            @PathVariable Long changeRequestId,
+            @Valid @RequestBody ReservationDtos.RequestDecision request) {
+        return service.decideCancellation(sellerId(), changeRequestId, request.decision(), request.reason());
+    }
 }

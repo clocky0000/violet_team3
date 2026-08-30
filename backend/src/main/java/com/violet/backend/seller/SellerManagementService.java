@@ -26,6 +26,7 @@ import com.violet.backend.seller.repository.SellerTagRepository;
 import com.violet.backend.seller.repository.WeeklyScheduleRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -44,12 +45,14 @@ public class SellerManagementService {
     private final WeeklyScheduleRepository schedules;
     private final HolidayRepository holidays;
     private final RecurringHolidayRepository recurringHolidays;
+    private final ProfileImageStorageService profileImages;
 
     public SellerManagementService(SellerRepository sellers, SellerTagRepository tags, ChannelRepository channels,
                                    NoticeRepository notices, ProductRepository products, ProductOptionRepository options,
                                    ProductQuestionRepository questions, ProductTopicRepository topics,
                                    WeeklyScheduleRepository schedules, HolidayRepository holidays,
-                                   RecurringHolidayRepository recurringHolidays) {
+                                   RecurringHolidayRepository recurringHolidays,
+                                   ProfileImageStorageService profileImages) {
         this.sellers = sellers;
         this.tags = tags;
         this.channels = channels;
@@ -61,6 +64,13 @@ public class SellerManagementService {
         this.schedules = schedules;
         this.holidays = holidays;
         this.recurringHolidays = recurringHolidays;
+        this.profileImages = profileImages;
+    }
+
+    @Transactional(readOnly = true)
+    public ProfileImageDtos.UploadResponse uploadProfileImage(Long id, MultipartFile file) {
+        seller(id);
+        return profileImages.store(id, file);
     }
 
     @Transactional(readOnly = true)
@@ -83,6 +93,9 @@ public class SellerManagementService {
         Seller seller = seller(id);
         seller.updateProfile(request.displayName(), request.profileIntro(), request.profileImageUrl(), request.publicSlug());
         tags.deleteBySellerId(id);
+        // seller_tag에는 (seller_id, label) 유니크 제약이 있으므로
+        // 기존 태그 삭제를 먼저 DB에 반영한 뒤 같은 태그를 다시 저장해야 한다.
+        tags.flush();
         if (request.tags() != null) {
             short order = 0;
             for (String tag : request.tags()) if (tag != null && !tag.isBlank()) tags.save(SellerTag.create(id, tag.trim(), order++));

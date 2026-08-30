@@ -27,10 +27,14 @@ services:
         condition: service_healthy
     environment:
       SERVER_PORT: 8080
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
       DB_URL: jdbc:postgresql://postgres:5432/violet
       DB_USERNAME: postgres
       DB_PASSWORD: postgres
       APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:3000}
+      APP_BACKEND_BASE_URL: ${APP_BACKEND_BASE_URL:-http://localhost:8080}
+      APP_UPLOAD_DIR: ${APP_UPLOAD_DIR:-./uploads}
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Seoul}
       APP_ACCESS_TOKEN_SECRET: ${APP_ACCESS_TOKEN_SECRET:-change-me-in-production}
       APP_ACCESS_TOKEN_TTL_MINUTES: ${APP_ACCESS_TOKEN_TTL_MINUTES:-720}
@@ -43,6 +47,9 @@ services:
       SOLAPI_SMS_AUTO_TYPE_DETECT: ${SOLAPI_SMS_AUTO_TYPE_DETECT:-true}
     ports:
       - "8080:8080"
+    volumes:
+      - violet-backend-uploads:/app/uploads
 
 volumes:
   violet-postgres-data:
+  violet-backend-uploads:

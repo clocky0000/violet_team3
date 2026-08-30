@@ -12,6 +12,8 @@ docker compose up --build
 
 백엔드는 `http://localhost:8080`, Swagger UI는 `http://localhost:8080/swagger-ui/index.html`, OpenAPI JSON은 `http://localhost:8080/v3/api-docs`입니다. 종료는 `Ctrl+C`, 백그라운드 실행은 `docker compose up -d --build`입니다.
 
+Docker Compose는 기본적으로 `dev` 프로필로 실행되며, 최초 실행 시 개발용 seed가 한 번 생성됩니다. 테스트 셀러 로그인은 `010-9999-0000` 또는 `01099990000`, 비밀번호는 `Password123!`입니다. 공개 셀러 key는 `dev-seller`입니다. seed 예약의 `orderCode`·`accessToken`·공개 URL은 백엔드 시작 로그에서 확인할 수 있습니다. 같은 seed 셀러가 이미 있으면 중복 생성하지 않습니다. 운영에서는 반드시 `SPRING_PROFILES_ACTIVE=prod`와 `APP_SEED_ENABLED=false`를 사용해야 하며, `prod` 프로필에서는 seed 컴포넌트가 로드되지 않습니다.
+
 기본 DB는 로컬 테스트용입니다. Flyway가 ERD와 화면 연계용 migration을 순서대로 적용합니다. P3 실결제 연동은 사용하지 않으며 결제·환불은 DB 기반 모의 결제입니다.
 
 ## 최신 프론트엔드 전달 문서
@@ -45,6 +47,8 @@ docker compose up --build
 - 고객 화면: 셀러 페이지, 상품/옵션/질문 조회, 시간 슬롯 조회, 시간제·질문제 예약 생성, 예약 상세 조회, 대기 중 취소, 확정 후 취소·시간변경 요청
 - 셀러 화면: 회원가입/로그인/OTP, 계정·휴대폰·비밀번호 변경, 프로필·정책·채널·공지·상품·주간 일정·정기/임시 휴무 관리, 예약 타임테이블, 질문제 전용 예약 목록, 승인·거절·완료, 변경 요청 처리
 - 연결 기능: 결제 완료 후 셀러 승인, 예약 상태 전이, 익명 예약 조회 링크, Solapi SMS 발송 이력
+- 프로필 이미지: `POST /api/seller/me/profile/image`로 이미지를 업로드하고 반환된 `profileImageUrl`을 프로필 저장 API에 전달한다. 현재는 `APP_UPLOAD_DIR` 로컬 저장소를 사용하며, Docker 실행 시 `violet-backend-uploads` 볼륨에 보존된다.
+- 취소 요청: 취소 요청 전용 목록·상세·승인·거절 API를 제공하며, 결제완료 예약의 취소 승인 시 모의 전액 환불과 환불 금액 포함 알림 이력을 함께 처리한다.
 - 결제·환불: P3 없이 모의 세션·승인·부분/전액 환불·환불 요약을 제공한다. 결제 완료 예약을 셀러가 거절하면 자동 모의 전액 환불 후 거절 사유와 환불 금액을 합친 알림 한 건을 만든다.
 
 ## Solapi SMS

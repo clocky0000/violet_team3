@@ -28,4 +28,5 @@ public class Seller {
     public void updateKakaoChannel(String url){kakaoChannelUrl=url;}
     public void updatePhoneNumber(String phone){phoneNumber=phone;}
     public void updatePasswordHash(String hash){passwordHash=hash;}
+    public void setCreatedAtForSeed(LocalDateTime value){createdAt=value;updatedAt=value;}
 }

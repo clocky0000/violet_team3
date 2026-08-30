@@ -384,6 +384,7 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 |---|---|
 | GET | /api/seller/me |
 | PUT | /api/seller/me/profile |
+| POST | /api/seller/me/profile/image |
 | PUT | /api/seller/me/policy |
 | GET/POST | /api/seller/me/channels |
 | PUT/DELETE | /api/seller/me/channels/{channelId} |
@@ -406,6 +407,9 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 | POST | /api/seller/me/reservations/{reservationId}/complete |
 | GET | /api/seller/me/change-requests |
 | POST | /api/seller/me/change-requests/{changeRequestId}/decision |
+| GET | /api/seller/me/cancellation-requests |
+| GET | /api/seller/me/cancellation-requests/{changeRequestId} |
+| POST | /api/seller/me/cancellation-requests/{changeRequestId}/decision |
 
 ### 셀러 계정
 
@@ -442,6 +446,49 @@ productType, name, unitPrice, durationMin, description, maxQuestionCount, active
 - topics[]: topicCode, label, displayOrder, active
 - 상품 수정은 전체 상품 PUT입니다. 옵션/질문/주제 개별 수정 endpoint는 없고 상품 PUT의 배열로 함께 저장합니다.
 
+### 프로필 이미지 업로드
+
+셀러 인증 토큰으로 multipart 요청을 보냅니다.
+
+```http
+POST /api/seller/me/profile/image
+Authorization: Bearer {sellerToken}
+Content-Type: multipart/form-data
+```
+
+form-data의 필드명은 `file`이며 JPG, PNG, WEBP, GIF 형식과 5MB 이하 파일을 지원합니다.
+
+```json
+{
+  "profileImageUrl": "http://localhost:8080/uploads/profile/1/7d0...png",
+  "originalFilename": "profile.png",
+  "contentType": "image/png",
+  "size": 123456
+}
+```
+
+반환된 `profileImageUrl`을 기존 `PUT /api/seller/me/profile` 요청의 `profileImageUrl`에 넣어 저장합니다. 고객 공개 페이지 `GET /api/public/sellers/{key}/page`의 `profileImageUrl`에서 같은 URL이 내려옵니다. 현재는 로컬 파일 저장 방식입니다.
+
+### 취소 요청 상세·처리
+
+기존 `change-requests` API는 시간 변경 요청과의 호환을 위해 유지합니다. 취소 요청 화면은 아래 전용 API를 사용합니다.
+
+```http
+GET  /api/seller/me/cancellation-requests?status=요청    // 취소 요청 목록 조회
+GET  /api/seller/me/cancellation-requests/{changeRequestId}  // 취소 요청 상세 조회
+POST /api/seller/me/cancellation-requests/{changeRequestId}/decision  // 취소 요청 승인·거절 처리
+```
+
+결정 요청 body:
+
+```json
+{ "decision": "승인", "reason": "취소 승인" }
+```
+
+`decision`은 `승인` 또는 `거절`입니다. 상세 응답에는 고객명, 요청일시, 접수일시, 취소 사유, 예약일시, 상품 유형·명, 상담 시간·질문 개수·상담 방식, 연락처, 알림 전화번호, 결제 ID·금액, 질문제 질문 내용, 사전 질문 답변, 처리 결과와 처리일시가 포함됩니다. `receivedAt`은 서버가 요청을 접수한 시각이며 현재 고객 요청을 받은 시각과 동일한 순간에 기록됩니다.
+
+취소 승인 시 결제 상태가 `결제완료`이면 서버가 전액 모의 환불을 먼저 완료한 뒤 예약을 `고객취소`로 변경합니다. 환불 실패 시 취소 승인도 처리되지 않습니다. 환불이 완료되면 환불 금액을 포함한 SMS 발송 이력이 생성됩니다.
+
 ### 예약 생성·수정 요청
 
 productId, productOptionId, customerName, contactMethod, contactValue, notifyPhone, reservedDate, reservedTime, durationMin, questionCount, questionContents, topicCode, topicOther, currentSituation, preQuestionAnswers, customerMemo, agreedTerms, agreedPrivacy
@@ -464,3 +511,7 @@ productId, productOptionId, customerName, contactMethod, contactValue, notifyPho
 - 예약 상세: reservationId, orderCode, status, statusLabel, 고객/상품/예약일시, questionCount, questions, preQuestionAnswers, topicCode, topicOther, currentSituation, customerMemo, 연락처, rejectedReason, cancelReason, requestedAt, approvedAt, changeRequests
 - 계정: sellerId, phoneNumber, displayName, joinedAt
 - 알림: reservationId, recipientPhone, channel, type, templateId, payload, status, providerMessageId, failureMessage, attempts, requestedAt, sentAt
+
+### 시간 옵션
+
+시간제 상품의 시간과 가격은 `GET /api/seller/me/products` 및 `GET /api/public/sellers/{key}/page` 응답의 `options` 배열을 사용합니다. 각 항목은 `id`, `durationMin`, `unitPrice`, `description`, `active`를 가지며, 고객 예약 요청에서는 선택한 옵션의 `id`를 `productOptionId`로 보냅니다. 15/30/60분을 프론트에 고정하지 않습니다.

@@ -144,6 +144,45 @@ public class SellerReservationService {
                 .map(this::toChange).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<SellerCancellationDtos.RequestView> cancellationRequests(Long sellerId, String status) {
+        List<ReservationChangeRequest> requests = status == null || status.isBlank()
+                ? changes.findByRequestTypeOrderByRequestedAtDesc("취소")
+                : changes.findByRequestTypeAndStatusOrderByRequestedAtDesc("취소", status);
+        return requests.stream()
+                .filter(request -> belongsTo(sellerId, request.getReservationId()))
+                .map(this::toCancellationView)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public SellerCancellationDtos.RequestView cancellationDetail(Long sellerId, Long changeRequestId) {
+        ReservationChangeRequest request = changes.findById(changeRequestId)
+                .orElseThrow(() -> new NotFoundException("취소 요청을 찾을 수 없습니다."));
+        if (!"취소".equals(request.getRequestType())) throw new BadRequestException("취소 요청이 아닙니다.");
+        owner(sellerId, request.getReservationId());
+        return toCancellationView(request);
+    }
+
+    @Transactional
+    public SellerCancellationDtos.DecisionResponse decideCancellation(Long sellerId, Long changeRequestId, String decision, String reason) {
+        ReservationChangeRequest request = changes.findById(changeRequestId)
+                .orElseThrow(() -> new NotFoundException("취소 요청을 찾을 수 없습니다."));
+        if (!"취소".equals(request.getRequestType())) throw new BadRequestException("취소 요청이 아닙니다.");
+        Reservation reservation = owner(sellerId, request.getReservationId());
+        if (!"요청".equals(request.getStatus())) throw new BadRequestException("이미 처리된 취소 요청입니다.");
+
+        PaymentDtos.RefundResponse refund = null;
+        if ("승인".equals(decision)) {
+            refund = approveCancellation(request, reservation, reason);
+        } else if ("거절".equals(decision)) {
+            request.reject(reason == null ? "셀러가 취소 요청을 거절했습니다." : reason);
+        } else {
+            throw new BadRequestException("결정값은 승인 또는 거절이어야 합니다.");
+        }
+        return new SellerCancellationDtos.DecisionResponse(toCancellationView(request), customerReservations.toView(reservation), refund);
+    }
+
     @Transactional
     public PublicDtos.ReservationView decideChange(Long sellerId, Long changeRequestId, String decision, String reason) {
         ReservationChangeRequest request = changes.findById(changeRequestId).orElseThrow(() -> new NotFoundException("변경 요청을 찾을 수 없습니다."));
@@ -153,9 +192,7 @@ public class SellerReservationService {
             request.reject(reason == null ? "셀러가 요청을 거절했습니다." : reason);
         } else if ("승인".equals(decision)) {
             if ("취소".equals(request.getRequestType())) {
-                reservation.cancel(reason == null ? "셀러가 고객 취소 요청을 승인했습니다." : reason);
-                request.approve(reason);
-                notifications.cancelled(reservation);
+                approveCancellation(request, reservation, reason);
             } else if ("시간변경".equals(request.getRequestType())) {
                 validateChangedSlot(reservation, request.getRequestedDate(), request.getRequestedTime());
                 reservation.changeSchedule(request.getRequestedDate(), request.getRequestedTime());
@@ -164,6 +201,21 @@ public class SellerReservationService {
             } else throw new BadRequestException("지원하지 않는 변경 요청 유형입니다.");
         } else throw new BadRequestException("결정값은 승인 또는 거절이어야 합니다.");
         return customerReservations.toView(reservation);
+    }
+
+    private PaymentDtos.RefundResponse approveCancellation(ReservationChangeRequest request, Reservation reservation, String reason) {
+        String cancelReason = reason == null || reason.isBlank() ? "셀러가 고객 취소 요청을 승인했습니다." : reason;
+        PaymentDtos.RefundResponse refund = null;
+        Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservation.getReservationId()).orElse(null);
+        if (payment != null && "결제완료".equals(payment.getStatus())) {
+            refund = paymentService.refundFull(payment.getPaymentId(), "고객 취소 승인: " + cancelReason);
+            if (!"완료".equals(refund.status())) throw new BadRequestException("자동 환불에 실패하여 취소를 승인하지 못했습니다.");
+        }
+        reservation.cancel(cancelReason);
+        request.approve(cancelReason);
+        if (refund == null) notifications.cancelled(reservation);
+        else notifications.cancelledWithRefund(reservation, refund.amount(), cancelReason);
+        return refund;
     }
 
     private Reservation owner(Long sellerId, Long reservationId) {
@@ -196,5 +248,20 @@ public class SellerReservationService {
 
     private PublicDtos.ChangeRequest toChange(ReservationChangeRequest request) {
         return new PublicDtos.ChangeRequest(request.getId(), request.getRequestType(), request.getStatus(), request.getRequestedDate(), request.getRequestedTime(), request.getReason(), request.getResponseReason(), request.getRequestedAt());
+    }
+
+    private SellerCancellationDtos.RequestView toCancellationView(ReservationChangeRequest request) {
+        Reservation reservation = reservations.findById(request.getReservationId())
+                .orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
+        Product product = products.findById(reservation.getProductId()).orElse(null);
+        Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservation.getReservationId()).orElse(null);
+        return new SellerCancellationDtos.RequestView(
+                request.getId(), reservation.getReservationId(), request.getRequestType(), request.getStatus(), reservation.getStatus(),
+                reservation.getCustomerName(), request.getRequestedAt(), request.getReceivedAt(), request.getReason(),
+                reservation.getReservedDate(), reservation.getReservedTime(), product == null ? null : product.getProductType(),
+                product == null ? null : product.getName(), reservation.getDurationMin(), reservation.getQuestionCount(), reservation.getContactMethod(),
+                reservation.getContactValue(), reservation.getNotifyPhone(), payment == null ? null : payment.getPaymentId(),
+                payment == null ? null : payment.getAmount(), reservation.getQuestionContents(), reservation.getPreQuestionAnswers(),
+                request.getResponseReason(), request.getRespondedAt());
     }
 }

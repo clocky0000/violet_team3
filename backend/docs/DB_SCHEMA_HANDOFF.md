@@ -145,7 +145,9 @@ P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 �
 `recurring_holiday_id`, `seller_id`, `day_of_week`, `reason`, `is_active`
 
 ### `reservation_change_request`
-`change_request_id`, `reservation_id`, `request_type`, `status`, `requested_date`, `requested_time`, `reason`, `response_reason`, `requested_at`, `responded_at`
+`change_request_id`, `reservation_id`, `request_type`, `status`, `requested_date`, `requested_time`, `reason`, `response_reason`, `requested_at`, `received_at`, `responded_at`
+
+`received_at`은 서버가 요청을 접수한 시각입니다. 현재는 고객 요청이 서버에 접수되는 순간 `requested_at`과 함께 기록됩니다.
 
 ### `notification`
 `notification_id`, `reservation_id`, `recipient_phone`, `channel`, `notification_type`, `template_id`, `payload`, `status`, `provider_message_id`, `failure_message`, `attempts`, `requested_at`, `sent_at`, `updated_at`
@@ -158,6 +160,6 @@ P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 �
 
 ## migration 순서
 
-`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql`
+`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql` → `V9__reservation_change_request_received_at.sql`
 
 DB를 새로 만들 때는 Flyway가 이 순서대로 자동 적용합니다. 기존 DB에서 V1만 수동 실행하지 말고 애플리케이션을 통해 전체 migration을 적용해야 합니다.

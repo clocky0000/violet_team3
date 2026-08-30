@@ -2,6 +2,11 @@ server:
   port: ${SERVER_PORT:8080}
 
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 5MB
+
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/violet}
     username: ${DB_USERNAME:postgres}
@@ -19,6 +24,8 @@ spring:
 
 app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
+  backend-base-url: ${APP_BACKEND_BASE_URL:http://localhost:8080}
+  upload-dir: ${APP_UPLOAD_DIR:./uploads}
   timezone: ${APP_TIMEZONE:Asia/Seoul}
   access-token-secret: ${APP_ACCESS_TOKEN_SECRET:change-me-in-production}
   access-token-ttl-minutes: ${APP_ACCESS_TOKEN_TTL_MINUTES:720}

@@ -5,6 +5,8 @@ import com.violet.backend.seller.domain.*;
 import jakarta.validation.Valid;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -19,6 +21,10 @@ public class SellerManagementController {
 
     @GetMapping public SellerManagementDtos.MeResponse me() { return service.me(id()); }
     @PutMapping("/profile") public SellerManagementDtos.MeResponse profile(@Valid @RequestBody SellerManagementDtos.ProfileRequest r) { service.profile(id(), r); return service.me(id()); }
+    @PostMapping(value = "/profile/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ProfileImageDtos.UploadResponse uploadProfileImage(@RequestPart("file") MultipartFile file) {
+        return service.uploadProfileImage(id(), file);
+    }
     @PutMapping("/policy") public SellerManagementDtos.MeResponse policy(@Valid @RequestBody SellerManagementDtos.PolicyRequest r) { service.policy(id(), r); return service.me(id()); }
 
     @GetMapping("/channels") public List<Channel> channels() { return service.channels(id()); }

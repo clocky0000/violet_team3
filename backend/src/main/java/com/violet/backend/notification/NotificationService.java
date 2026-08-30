@@ -50,6 +50,14 @@ public class NotificationService {
     @Transactional
     public Notification cancelled(Reservation reservation) { return send(reservation, "예약취소", "예약이 취소되었습니다."); }
 
+    @Transactional
+    public Notification cancelledWithRefund(Reservation reservation, Integer amount, String reason) {
+        String message = "예약이 취소되었습니다.\n"
+                + "환불금액: " + amount + "원\n"
+                + "취소 사유: " + reason;
+        return send(reservation, "예약취소_환불완료", message);
+    }
+
     private Notification send(Reservation reservation, String type, String message) {
         String detailUrl = links.publicUrl(reservation);
         String text = message + "\n예약번호: " + reservation.getOrderCode() + "\n상세조회: " + detailUrl;
