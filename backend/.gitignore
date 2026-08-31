@@ -3,7 +3,7 @@ build/
 out/
 .env
 .env.*
-!.env.example
-!.env.aws.example
+.env.example
+.env.aws.example
 .idea/
 *.log
