@@ -28,3 +28,11 @@ Docker Compose는 기본적으로 `dev` 프로필로 실행되며, 최초 실행
 
 기본값은 `SOLAPI_SMS_ENABLED=false`, `SOLAPI_SMS_PROVIDER=logging`. 실제 발송에는 Solapi API Key, API Secret, Solapi에서 사전 등록·인증한 발신번호를 넣어서 배포 예정 
 
+## AWS EC2 + RDS 개발·검증 배포
+
+- `docker-compose.yml`: 로컬 PostgreSQL 컨테이너를 사용하는 로컬 실행용
+- `docker-compose.aws.yml`: AWS RDS PostgreSQL을 사용하는 EC2 실행용
+
+API Base URL: http://EC2_PUBLIC_IP:8080 이니, 이에 맞춰 API 넣으면 될것같습니다
+
+

@@ -25,6 +25,8 @@ spring:
 app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:3000}
   backend-base-url: ${APP_BACKEND_BASE_URL:http://localhost:8080}
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*}
   upload-dir: ${APP_UPLOAD_DIR:./uploads}
   timezone: ${APP_TIMEZONE:Asia/Seoul}
   access-token-secret: ${APP_ACCESS_TOKEN_SECRET:change-me-in-production}
