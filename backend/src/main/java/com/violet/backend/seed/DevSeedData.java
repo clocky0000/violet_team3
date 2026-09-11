@@ -4,9 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.violet.backend.payment.domain.Payment;
-import com.violet.backend.payment.repository.PaymentRepository;
 import com.violet.backend.reservation.ReservationLinkService;
+import com.violet.backend.reservation.ReservationAccessService;
 import com.violet.backend.reservation.domain.Product;
 import com.violet.backend.reservation.domain.ProductOption;
 import com.violet.backend.reservation.domain.ProductQuestion;
@@ -21,6 +20,9 @@ import com.violet.backend.reservation.repository.ReservationChangeRequestReposit
 import com.violet.backend.reservation.repository.ReservationRepository;
 import com.violet.backend.customer.domain.Customer;
 import com.violet.backend.customer.repository.CustomerRepository;
+import com.violet.backend.payment.domain.Payment;
+import com.violet.backend.payment.gateway.PaymentProvider;
+import com.violet.backend.payment.repository.PaymentRepository;
 import com.violet.backend.seller.domain.Channel;
 import com.violet.backend.seller.domain.Holiday;
 import com.violet.backend.seller.domain.Notice;
@@ -50,6 +52,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Component
 @Profile("dev")
@@ -77,6 +80,7 @@ public class DevSeedData implements ApplicationRunner {
     private final PaymentRepository payments;
     private final PasswordEncoder passwordEncoder;
     private final ReservationLinkService links;
+    private final ReservationAccessService access;
     private final ObjectMapper mapper;
 
     public DevSeedData(SellerRepository sellers, SellerTagRepository tags, ChannelRepository channels,
@@ -85,8 +89,9 @@ public class DevSeedData implements ApplicationRunner {
                        WeeklyScheduleRepository schedules, HolidayRepository holidays,
                        RecurringHolidayRepository recurringHolidays, CustomerRepository customers,
                        ReservationRepository reservations, ReservationChangeRequestRepository changes,
-                       PaymentRepository payments, PasswordEncoder passwordEncoder,
-                       ReservationLinkService links, ObjectMapper mapper) {
+                       PaymentRepository payments,
+                       PasswordEncoder passwordEncoder,
+                       ReservationLinkService links, ReservationAccessService access, ObjectMapper mapper) {
         this.sellers = sellers;
         this.tags = tags;
         this.channels = channels;
@@ -104,14 +109,17 @@ public class DevSeedData implements ApplicationRunner {
         this.payments = payments;
         this.passwordEncoder = passwordEncoder;
         this.links = links;
+        this.access = access;
         this.mapper = mapper;
     }
 
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (sellers.findByPhoneNumber(SEED_PHONE).isPresent()) {
-            log.info("개발용 seed가 이미 존재하여 생성을 건너뜁니다. phone={}", SEED_PHONE);
+        Seller existingSeller = sellers.findByPhoneNumber(SEED_PHONE).orElse(null);
+        if (existingSeller != null) {
+            seedPayments(existingSeller.getSellerId());
+            log.info("개발용 seed가 이미 존재하여 누락된 결제 데이터만 확인했습니다. phone={}", SEED_PHONE);
             return;
         }
 
@@ -130,6 +138,7 @@ public class DevSeedData implements ApplicationRunner {
         Product timeProduct = seedTimeProduct(seller.getSellerId());
         Product questionProduct = seedQuestionProduct(seller.getSellerId());
         seedReservations(seller.getSellerId(), timeProduct, questionProduct);
+        seedPayments(seller.getSellerId());
 
         log.info("개발용 seed 생성 완료: sellerId={}, phone={}, password={}, publicSlug={}",
                 seller.getSellerId(), SEED_PHONE, SEED_PASSWORD, PUBLIC_SLUG);
@@ -138,8 +147,8 @@ public class DevSeedData implements ApplicationRunner {
     private void seedProfile(Long sellerId) {
         tags.save(SellerTag.create(sellerId, "상담 경력 3년", (short) 0));
         tags.save(SellerTag.create(sellerId, "누적 상담 1,200+", (short) 1));
-        channels.save(Channel.create(sellerId, "인스타그램", "https://www.instagram.com/starlight_tarot/", "인스타그램 @Starlight_Tarot", (short) 0));
-        channels.save(Channel.create(sellerId, "카카오채널", "https://pf.kakao.com/", "별빛타로 카카오채널", (short) 1));
+        channels.save(Channel.create(sellerId, "인스타그램", "https://www.instagram.com/starlight_tarot/", "인스타그램 @Starlight_Tarot", (short) 0, true, true));
+        channels.save(Channel.create(sellerId, "카카오채널", "https://pf.kakao.com/", "별빛타로 카카오채널", (short) 1, true, false));
         notices.save(Notice.create(sellerId, "8월 상담 일정 안내", "8월 상담 일정을 안내드립니다. 예약 가능 시간과 상담 방식을 확인해 주세요."));
         notices.save(Notice.create(sellerId, "상담 예약 시 주의사항", "예약 전 상담 시간과 연락처를 정확히 확인해 주세요. 상담 방식에 따라 연락 방법이 달라질 수 있습니다."));
         notices.save(Notice.create(sellerId, "환불 규정 안내", "예약 확정 전 취소는 전액 환불되며, 예약 확정 후 취소는 환불 정책에 따라 처리됩니다."));
@@ -207,15 +216,6 @@ public class DevSeedData implements ApplicationRunner {
         approve(cancellationReservation);
         changes.save(ReservationChangeRequest.create(cancellationReservation.getReservationId(), "취소", null, null, "개인 사정으로 취소 요청"));
 
-        // 승인 가능한 seed 예약에는 모두 모의 결제완료 기록을 만든다.
-        seedPayment(timePending, 15000);
-        seedPayment(timeConfirmed, 30000);
-        seedPayment(timeCompleted, 60000);
-        seedPayment(questionPending, 14000);
-        seedPayment(questionConfirmed, 7000);
-        seedPayment(questionCompleted, 21000);
-        seedPayment(cancellationReservation, 14000);
-
         logReservation(timePending);
         logReservation(timeConfirmed);
         logReservation(timeCompleted);
@@ -223,6 +223,34 @@ public class DevSeedData implements ApplicationRunner {
         logReservation(questionConfirmed);
         logReservation(questionCompleted);
         logReservation(cancellationReservation);
+    }
+
+    private void seedPayments(Long sellerId) {
+        Map<String, Integer> amounts = Map.of(
+                "VLT-DEV-TIME-PEND", 15000,
+                "VLT-DEV-Q-PEND", 14000,
+                "VLT-DEV-Q-CANCEL", 14000);
+
+        reservations.findBySellerIdOrderByRequestedAtDesc(sellerId).stream()
+                .filter(reservation -> amounts.containsKey(reservation.getOrderCode()))
+                .filter(reservation -> !List.of("거절", "고객취소", "진행완료").contains(reservation.getStatus()))
+                .filter(reservation -> payments.findTopByReservationIdOrderByCreatedAtDesc(
+                        reservation.getReservationId()).isEmpty())
+                .forEach(reservation -> seedCapturedMockPayment(reservation, amounts.get(reservation.getOrderCode())));
+    }
+
+    private void seedCapturedMockPayment(Reservation reservation, int amount) {
+        Product product = products.findById(reservation.getProductId()).orElseThrow();
+        int vat = (amount + 5) / 11;
+        Payment payment = Payment.created(
+                reservation.getReservationId(), PaymentProvider.MOCK,
+                "mock-session-dev-" + reservation.getOrderCode().toLowerCase(),
+                "violet-mock", product.getName(), amount);
+        payment.applySession("violet-mock", amount - vat, vat, 0, "TAXABLE", "GENERAL");
+        payment.captured("MOCK_PAYMENT_CAPTURED", "개발용 모의 결제가 완료되었습니다.");
+        payments.save(payment);
+        reservation.paymentCompleted();
+        reservations.save(reservation);
     }
 
     private Reservation createReservation(Long sellerId, Product product, String orderCode, String customerName,
@@ -235,7 +263,7 @@ public class DevSeedData implements ApplicationRunner {
         Reservation reservation = Reservation.create(customer.getCustomerId(), sellerId, product.getProductId(),
                 optionId(product, duration), orderCode, customerName, contactMethod, contactValue, "01090009999",
                 date, time, duration, questionCount, questionContents, topicCode, topicOther, situation, answers, memo);
-        reservation.setAccessTokenHash(links.token(orderCode));
+        reservation.setAccessTokenHash(access.hash(links.token(orderCode)));
         Reservation saved = reservations.saveAndFlush(reservation);
         return saved;
     }
@@ -249,21 +277,14 @@ public class DevSeedData implements ApplicationRunner {
                 .orElseThrow();
     }
 
-    private void seedPayment(Reservation reservation, int amount) {
-        Payment payment = Payment.created(reservation.getReservationId(), "mock-session-seed-" + reservation.getOrderCode(),
-                "violet-mock", "개발용 모의 결제", amount);
-        payment.applySession("violet-mock", amount, 0, 0, "TAXABLE", "GENERAL");
-        payment.beginCapture("seed-payer");
-        payment.captured("PAYMENT_CAPTURED", "개발용 모의 결제가 완료되었습니다.");
-        payments.save(payment);
-    }
-
     private void approve(Reservation reservation) {
+        reservation.paymentCompleted();
         reservation.approve();
         reservations.save(reservation);
     }
 
     private void approveAndComplete(Reservation reservation) {
+        reservation.paymentCompleted();
         reservation.approve();
         reservation.complete();
         reservations.save(reservation);

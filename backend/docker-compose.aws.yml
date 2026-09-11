@@ -10,8 +10,8 @@ services:
     restart: unless-stopped
     environment:
       SERVER_PORT: ${SERVER_PORT:-8080}
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
-      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-false}
 
       # RDS 접속 정보는 EC2의 .env에서 주입합니다.
       DB_URL: ${DB_URL:?DB_URL must be set in .env}
@@ -27,6 +27,13 @@ services:
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*}
 
       RESERVATION_REQUIRE_PAYMENT_FOR_APPROVAL: ${RESERVATION_REQUIRE_PAYMENT_FOR_APPROVAL:-true}
+
+      PAYMENT_MODE: ${PAYMENT_MODE:?PAYMENT_MODE must be set in .env}
+      POINT3_API_URL: ${POINT3_API_URL:-https://api.point3.io}
+      POINT3_CLIENT_ID: ${POINT3_CLIENT_ID:-}
+      POINT3_ACCESS_TOKEN: ${POINT3_ACCESS_TOKEN:-}
+      POINT3_CONNECT_TIMEOUT: ${POINT3_CONNECT_TIMEOUT:-3s}
+      POINT3_READ_TIMEOUT: ${POINT3_READ_TIMEOUT:-10s}
 
       # 프론트 연동 테스트 기간에는 반드시 false/logging으로 둡니다.
       SOLAPI_SMS_ENABLED: ${SOLAPI_SMS_ENABLED:-false}

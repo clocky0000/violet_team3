@@ -9,6 +9,8 @@
 - `/api/seller/me/**`는 `Authorization: Bearer {sellerAccessToken}`이 필요합니다.
 - `/api/public/**`는 고객 로그인 없이 호출합니다.
 - 고객 예약의 상세·수정·취소·변경 요청에는 `?token={accessToken}`이 필요합니다.
+- 고객 결제 세션 생성·승인·조회에는 예약 생성 응답의 값을 `X-Reservation-Token: {accessToken}` 헤더로 보냅니다.
+- 직접 환불 요청(`POST /api/payments/{paymentId}/refunds`)은 해당 결제의 셀러 JWT가 필요합니다. 셀러 거절·취소 승인에서 발생하는 전액 환불은 내부 서비스가 소유권을 확인한 뒤 호출합니다.
 - 에러는 HTTP 상태 코드와 `{ "message": "설명" }` 형태입니다.
 - 전화번호는 예약 입력과 휴대폰 변경에서 `010-0000-0000` 형식을 사용합니다.
 
@@ -19,7 +21,8 @@
   → 상품/옵션/질문/주제 표시
   → 날짜별 예약 가능 슬롯 조회
   → 고객 입력(주제·현재 상황·사전 답변·연락처·동의)으로 예약 생성
-  → 모의 결제 세션 생성 및 승인
+  → 결제 세션 생성
+  → mock이면 즉시 승인 API, point3이면 P3 결제창 완료 후 승인 API
   → 셀러 승인/거절
   → 고객 SMS 및 익명 예약 상세 조회
 ```
@@ -40,7 +43,11 @@ GET /api/public/sellers/{sellerKey}/page
 GET /api/public/sellers/{sellerKey}/availability?productId=1&productOptionId=2&date=2026-08-30
 ```
 
-서버가 주간 운영시간, 정기 휴무, 활성 임시 휴무, 상품 활성화 여부, 기존 예약을 계산합니다. 프론트는 서버가 반환한 `available`과 `reason`을 표시하고 예약 가능 여부를 자체 하드코딩하지 않습니다.
+서버가 주간 운영시간, 정기 휴무, 활성 임시 휴무, 상품 활성화 여부, 기존 예약을 계산합니다. 각 슬롯은 `date`, 시작 시간 `time`, 종료 시간 `endTime`, `durationMin`, `available`, `reason`을 반환합니다. 프론트는 서버가 반환한 값으로 시작~종료 시간을 표시하고 예약 가능 여부를 자체 하드코딩하지 않습니다.
+
+```json
+{ "date": "2026-08-30", "time": "21:15:00", "endTime": "21:45:00", "durationMin": 30, "available": true, "reason": null }
+```
 
 ### 고객 예약 생성
 
@@ -81,7 +88,7 @@ POST /api/public/sellers/{sellerKey}/reservations
   "orderCode": "VLT-NGZIZJJINTUTZM",
   "accessToken": "일회용_조회토큰",
   "publicUrl": "http://localhost:3000/reservation/VLT-NGZIZJJINTUTZM?token=일회용_조회토큰",
-  "status": "승인대기",
+  "status": "결제대기",
   "estimatedAmount": 30000
 }
 ```
@@ -91,6 +98,7 @@ POST /api/public/sellers/{sellerKey}/reservations
 ```http
 GET  /api/public/reservations/{orderCode}?token={accessToken}
 PUT  /api/public/reservations/{orderCode}?token={accessToken}
+PUT  /api/public/reservations/{orderCode}/schedule?token={accessToken}
 POST /api/public/reservations/{orderCode}/cancel?token={accessToken}
 POST /api/public/reservations/{orderCode}/change-requests?token={accessToken}
 ```
@@ -108,6 +116,24 @@ POST /api/public/reservations/{orderCode}/change-requests?token={accessToken}
 ```
 
 상세 응답에는 상품 정보, 예약일시, `questions`, `preQuestionAnswers`, `topicCode`, `topicOther`, `currentSituation`, 연락처, 거절·취소 사유, 변경 요청 이력이 포함됩니다.
+
+결제 완료 후 `승인대기` 상태에서는 아래 전용 API로 셀러 승인 없이 일정을 바로 변경합니다. 시간제는 날짜와 시간을 모두 보내고, 질문제는 날짜만 보내며 `reservedTime`은 생략합니다. 시간제 변경은 셀러 영업시간·휴무일·기존 예약과의 중복을 서버가 검증합니다. 상품, 옵션, 결제 금액, 결제 세션은 변경하지 않습니다.
+
+```http
+PUT /api/public/reservations/{orderCode}/schedule?token={accessToken}
+```
+
+시간제 body:
+
+```json
+{ "reservedDate": "2026-08-31", "reservedTime": "14:00" }
+```
+
+질문제 body:
+
+```json
+{ "reservedDate": "2026-08-31" }
+```
 
 ## 인증 API
 
@@ -140,14 +166,15 @@ OTP 요청 후 응답의 유효시간 안에 다음 회원가입을 호출합니
 
 마지막 JSON은 로그인 body입니다. 기본 `logging` 모드에서는 OTP가 실제 SMS로 발송되지 않고 backend 로그에 개발용으로 출력됩니다.
 
-## 모의 결제·환불 API
+## 결제·환불 API
 
-P3 client ID, token, iframe은 사용하지 않습니다. 금액과 상태는 DB에 기록되는 모의 데이터입니다.
+서버의 `PAYMENT_MODE=mock|point3` 설정만 바꾸면 같은 API가 모의 결제 또는 P3 실결제로 동작합니다. P3 Access Token은 백엔드 환경변수 `POINT3_ACCESS_TOKEN`에만 보관합니다. P3 `client_id`는 백엔드 환경변수 `POINT3_CLIENT_ID`에 설정하며, 백엔드는 결제 세션 생성 응답의 `clientId`와 일치하는지 확인한 뒤 프론트에 전달합니다.
 
 ```http
 POST /api/payments/sessions
 POST /api/payments/{paymentId}/capture
 GET  /api/payments/{paymentId}
+POST /api/payments/{paymentId}/fortune
 POST /api/payments/{paymentId}/refunds
 GET  /api/payments/{paymentId}/refunds
 GET  /api/payments/{paymentId}/refund-summary
@@ -157,15 +184,60 @@ GET  /api/payments/{paymentId}/refund-summary
 { "reservationId": 101 }
 ```
 
+위 세션 생성과 아래 승인·조회 요청에는 `X-Reservation-Token` 헤더가 필수입니다. 세션 응답에는 `paymentMode`(`mock` 또는 `point3`)와 `clientCheckoutRequired`가 포함됩니다. `false`이면 P3 화면 없이 승인 API를 즉시 호출하고, `true`이면 응답의 `sessionId`와 `clientId`로 P3 결제창을 완료한 뒤 승인 API를 호출합니다.
+
+point3 세션 응답의 `payerId`가 `null`이면 첫 결제로 보고 SDK `customerKey`에 `ANONYMOUS`를, 값이 있으면 재결제로 보고 그 값을 사용합니다. 이 값은 예약 시 입력한 알림 전화번호로 기존 `customer`를 찾은 결과입니다. 결제 완료 후에는 기존 저장값이 없는 고객에게만 P3 세션에서 검증한 `payerId`를 저장하며, 기존 값과 다르면 자동으로 덮어쓰지 않고 승인을 중단합니다.
+
 ```json
-{ "sessionId": "응답의sessionId", "payerId": "mock-payer" }
+{
+  "paymentId": 10,
+  "reservationId": 101,
+  "paymentMode": "mock",
+  "clientCheckoutRequired": false,
+  "sessionId": "mock-session-...",
+  "clientId": "violet-mock",
+  "status": "생성"
+}
 ```
+
+P3 SDK 방식에서는 `orderId=sessionId`, `orderName=productName`을 사용합니다. 결제창의 성공 URL 이동만으로 결제 성공 처리하면 안 됩니다.
+
+```json
+{ "sessionId": "응답의sessionId", "payerId": "P3 결제창에서 받은 payerId" }
+```
+
+mock에서는 `sessionId`만 보내면 즉시 모의 승인됩니다. point3에서는 프론트가 결제창에서 받은 `orderId/sessionId`와 필수 `payerId`를 보내면 백엔드가 저장된 세션 및 P3 조회값과 대조한 뒤 승인 API를 호출합니다. SDK 성공 콜백의 세션이 `committed`이면 승인하고, 이미 `processing`이면 같은 세션으로 멱등 승인 재호출을 허용합니다. `payerId`는 P3 승인 API 본문에는 전달하지 않습니다.
+
+결제 완료 화면에서 오늘의 카드를 선택할 때는 아래 API를 호출합니다. `selectedPosition`은 화면의 왼쪽부터 `1`, `2`, `3`이며 `X-Reservation-Token` 헤더가 필수입니다. 서버는 `결제완료` 상태에서만 카드 1장을 무작위로 확정하고 결제 건당 1개만 저장합니다. 같은 결제로 다시 요청하면 위치나 결과를 바꾸지 않고 최초 결과를 그대로 반환하므로 네트워크 재시도에 안전합니다. 이 API는 문자 링크의 예약 정보 확인 화면이 아니라 결제 직후 완료 화면에서만 사용합니다.
+
+```http
+POST /api/payments/10/fortune
+X-Reservation-Token: <reservation accessToken>
+Content-Type: application/json
+
+{ "selectedPosition": 2 }
+```
+
+```json
+{
+  "paymentId": 10,
+  "selectedPosition": 2,
+  "cardCode": "THE_STAR",
+  "cardNameKo": "별",
+  "cardNameEn": "THE STAR",
+  "message": "천천히 좋은 흐름이 열리고 있어요. 지금 품고 있는 기대와 가능성을 믿고 한 걸음 더 나아가보세요.",
+  "keywords": ["희망", "회복", "영감"],
+  "drawnAt": "2026-09-11T12:34:56"
+}
+```
+
+카드 이미지와 선택·뒤집기 애니메이션은 프론트 정적 자산/화면 책임입니다. 프론트는 `cardCode`를 `WHEEL_OF_FORTUNE`, `THE_STAR`, `THE_SUN` 이미지에 매핑합니다.
 
 ```json
 { "amount": null, "vat": null, "taxFreeAmount": null, "reason": "셀러 예약 거절" }
 ```
 
-`amount: null`은 남은 금액 전액 환불입니다. 결제 완료 예약을 셀러가 거절하면 서버가 자동으로 전액 모의 환불한 뒤 거절 상태와 거절 사유를 저장하고, 고객 알림 내용을 한 건으로 생성합니다. 자동 환불 실패 시 예약은 거절되지 않습니다. 고객 취소에는 현재 자동 환불을 연결하지 않았습니다.
+`amount: null`은 남은 금액 전액 환불입니다. 환불은 현재 서버 모드가 아니라 결제 생성 시 저장된 `paymentMode`로 라우팅되므로 모드 전환 후에도 과거 결제를 올바른 제공자로 환불합니다. P3 처리 결과가 불명확하면 같은 idempotency key를 보존하고 조회·재개로 복구합니다. 결제 완료 예약을 셀러가 거절하거나 승인 대기 고객이 취소하면 서버가 전액 환불을 먼저 완료한 뒤 예약 상태와 알림을 변경합니다. 자동 환불이 완료되지 않으면 예약 상태를 바꾸지 않습니다.
 
 ## 셀러 계정 API
 
@@ -213,8 +285,12 @@ DELETE /api/seller/me/notices/{noticeId}
 ```
 
 ```json
-{ "channelType": "INSTAGRAM", "channelUrl": "https://instagram.com/example", "channelLabel": "인스타그램", "displayOrder": 1, "active": true }
+{ "channelType": "인스타그램", "channelUrl": "https://instagram.com/example", "channelLabel": "인스타그램", "displayOrder": 1, "active": true, "representative": true }
 ```
+
+`representative`는 대표 문의 채널 여부입니다. 활성 채널 중 최대 2개까지 설정할 수 있으며, 대표 채널을 별도로 지정하지 않은 첫 등록 시 첫 활성 채널이 자동으로 대표가 됩니다. 대표 채널을 삭제하거나 비활성화해 대표가 없어지면 남은 활성 채널 중 가장 먼저 등록한 채널이 자동 승계합니다. 고객 페이지의 `channels`에도 `representative`가 포함되므로 채널 바로가기의 대표 표식과 예약 화면의 문의 플로팅 버튼에서 같은 응답을 사용할 수 있습니다.
+
+셀러 채널 조회·등록·수정 응답에는 `channelId`, `sellerId`, `channelType`, `channelUrl`, `channelLabel`, `active`, `representative`, `displayOrder`가 포함됩니다. 기존 연동은 요청 body와 응답 모델에 `representative`를 추가해야 합니다.
 
 ```json
 { "title": "휴무 안내", "content": "8월 15일은 휴무입니다." }
@@ -222,7 +298,7 @@ DELETE /api/seller/me/notices/{noticeId}
 
 공지 종류 필드는 현재 사용하지 않습니다. 공지·외부채널 팝업은 프론트 UI이고, 실제 수정/저장은 위 PUT API가 처리합니다.
 
-채널 type은 인스타그램, 유튜브, 블로그, 카카오채널, 오픈채팅, 틱톡, 기타 중 하나를 사용합니다. 상품 topics는 최대 3개이며, subjectEnabled가 true이면 topics를 하나 이상 보내야 합니다.
+채널 type은 인스타그램, 유튜브, 블로그, 카카오채널, 오픈채팅, 틱톡, 기타 중 하나를 사용합니다. 문의 채널은 최대 5개, 대표 문의 채널은 최대 2개입니다. 상품 topics는 최대 3개이며, subjectEnabled가 true이면 topics를 하나 이상 보내야 합니다.
 
 ## 셀러 상품 API
 
@@ -347,8 +423,8 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 
 ## 상태 요약
 
-- 예약: 생성 직후 `승인대기`, 이후 `예약확정`, `거절`, `고객취소`, `진행완료` 또는 변경/취소 요청 이력
-- 결제: `결제대기`, `결제중`, `결제완료`, `결제실패`, `환불완료`
+- 예약: 생성 직후 `결제대기`, 결제 완료 시 `승인대기`, 이후 `예약확정`, `거절`, `고객취소`, `진행완료` 또는 변경/취소 요청 이력
+- 결제: `생성`, `처리중`, `결제완료`, `결제실패`, `환불완료`
 - 환불: `처리중`, `완료`, `실패`
 - 변경 요청: `요청`, `승인`, `거절`
 
@@ -375,6 +451,7 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 | POST | /api/public/sellers/{key}/reservations |
 | GET | /api/public/reservations/{orderCode} |
 | PUT | /api/public/reservations/{orderCode} |
+| PUT | /api/public/reservations/{orderCode}/schedule |
 | POST | /api/public/reservations/{orderCode}/cancel |
 | POST | /api/public/reservations/{orderCode}/change-requests |
 
@@ -395,7 +472,8 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 | PATCH | /api/seller/me/products/{productId}/activation |
 | GET/PUT | /api/seller/me/availability/weekly |
 | GET/POST | /api/seller/me/availability/holidays |
-| PATCH/DELETE | /api/seller/me/availability/holidays/{holidayId}/activation |
+| PATCH | /api/seller/me/availability/holidays/{holidayId}/activation |
+| DELETE | /api/seller/me/availability/holidays/{holidayId} |
 | GET/PUT | /api/seller/me/availability/regular-holidays |
 | DELETE | /api/seller/me/availability/regular-holidays/{dayOfWeek} |
 | GET | /api/seller/me/timetable |
@@ -420,20 +498,21 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 | POST | /api/seller/me/account/phone-change/verify |
 | PUT | /api/seller/me/account/password |
 
-### 모의 결제·환불
+### 결제·환불
 
 | Method | Path |
 |---|---|
 | POST | /api/payments/sessions |
 | POST | /api/payments/{paymentId}/capture |
 | GET | /api/payments/{paymentId} |
+| POST | /api/payments/{paymentId}/fortune |
 | POST | /api/payments/{paymentId}/refunds |
 | GET | /api/payments/{paymentId}/refunds |
 | GET | /api/payments/{paymentId}/refund-summary |
 
 ### 호환용 레거시 거절 API
 
-POST /api/reservations/{reservationId}/reject도 남아 있습니다. 이 경로는 JWT가 아니라 X-Seller-Id 헤더를 사용하는 이전 호환 API이므로 새 프론트는 사용하지 말고 셀러 전용 거절 API를 사용하세요. 두 경로 모두 거절 사유 저장·자동 모의 환불·통합 알림을 수행합니다.
+`POST /api/reservations/{reservationId}/reject`도 남아 있습니다. 이 경로 역시 셀러 JWT가 필수이며 서버가 JWT의 sellerId로 소유권을 확인합니다. 새 프론트는 셀러 전용 거절 API를 우선 사용하세요. 두 경로 모두 거절 사유 저장·자동 환불·통합 알림을 수행합니다.
 
 ## DTO 필드 기준
 
@@ -487,7 +566,7 @@ POST /api/seller/me/cancellation-requests/{changeRequestId}/decision  // 취소 
 
 `decision`은 `승인` 또는 `거절`입니다. 상세 응답에는 고객명, 요청일시, 접수일시, 취소 사유, 예약일시, 상품 유형·명, 상담 시간·질문 개수·상담 방식, 연락처, 알림 전화번호, 결제 ID·금액, 질문제 질문 내용, 사전 질문 답변, 처리 결과와 처리일시가 포함됩니다. `receivedAt`은 서버가 요청을 접수한 시각이며 현재 고객 요청을 받은 시각과 동일한 순간에 기록됩니다.
 
-취소 승인 시 결제 상태가 `결제완료`이면 서버가 전액 모의 환불을 먼저 완료한 뒤 예약을 `고객취소`로 변경합니다. 환불 실패 시 취소 승인도 처리되지 않습니다. 환불이 완료되면 환불 금액을 포함한 SMS 발송 이력이 생성됩니다.
+결제 완료 후 승인 대기 중인 예약에서 고객이 취소하면 셀러 승인 없이 서버가 원 결제 제공자(mock 또는 P3)의 전액 환불을 먼저 완료한 뒤 예약을 즉시 `고객취소`로 변경합니다. 환불이 완료되지 않으면 예약 상태를 바꾸지 않습니다. 예약 확정 후 고객 취소는 취소 요청으로 접수되며, 셀러가 승인할 때 결제 상태가 `결제완료`이면 원 결제 제공자의 전액 환불을 먼저 완료한 뒤 예약을 `고객취소`로 변경합니다. 결제 전 `결제대기` 예약 또는 결제 실패 예약은 환불 없이 즉시 고객 취소로 처리됩니다.
 
 ### 예약 생성·수정 요청
 
@@ -500,14 +579,17 @@ productId, productOptionId, customerName, contactMethod, contactValue, notifyPho
 
 ### 결제 요청
 
-- 세션 생성: reservationId
-- 승인: sessionId, payerId
+- 세션 생성: `X-Reservation-Token` 헤더, reservationId
+- 승인: `X-Reservation-Token` 헤더, sessionId, point3에서는 필수 payerId(mock은 생략 가능)
+- 결제 응답: paymentId, reservationId, paymentMode, clientCheckoutRequired, sessionId, clientId, payerId, productName, 금액·세금, status, 결과 코드·메시지, capturedAt
 - 환불: amount, vat, taxFreeAmount, reason
 - 환불 응답: refundId, paymentId, providerRefundId, amount, vat, taxFreeAmount, fee, reason, status, failureCode, failureMessage, requestedAt, completedAt
 
 ### 응답 주요 필드
 
 - 상품 응답: productId, productType, name, durationMin, unitPrice, description, displayOrder, maxQuestionCount, active, subjectEnabled, currentSituationEnabled, options, questions, topics
+- 예약 가능 시간: date, time, endTime, durationMin, available, reason
+- 공개 문의 채널: type, label, url, representative
 - 예약 상세: reservationId, orderCode, status, statusLabel, 고객/상품/예약일시, questionCount, questions, preQuestionAnswers, topicCode, topicOther, currentSituation, customerMemo, 연락처, rejectedReason, cancelReason, requestedAt, approvedAt, changeRequests
 - 계정: sellerId, phoneNumber, displayName, joinedAt
 - 알림: reservationId, recipientPhone, channel, type, templateId, payload, status, providerMessageId, failureMessage, attempts, requestedAt, sentAt

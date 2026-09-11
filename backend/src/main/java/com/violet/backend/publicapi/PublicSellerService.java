@@ -91,7 +91,7 @@ public class PublicSellerService {
                 seller.getSellerId(), seller.getPublicSlug(), seller.getDisplayName(), seller.getProfileIntro(), seller.getProfileImageUrl(),
                 seller.getBookingNotice(), seller.getCancelPolicy(), seller.getKakaoChannelUrl(),
                 tags.findBySellerIdOrderByDisplayOrderAsc(seller.getSellerId()).stream().map(SellerTag::getLabel).toList(),
-                channels.findBySellerIdAndActiveTrueOrderByDisplayOrderAsc(seller.getSellerId()).stream().map(channel -> new PublicDtos.Channel(channel.getChannelType(), channel.getChannelLabel(), channel.getChannelUrl())).toList(),
+                channels.findBySellerIdAndActiveTrueOrderByDisplayOrderAsc(seller.getSellerId()).stream().map(channel -> new PublicDtos.Channel(channel.getChannelType(), channel.getChannelLabel(), channel.getChannelUrl(), channel.isRepresentative())).toList(),
                 notices.findBySellerIdOrderByUpdatedAtDesc(seller.getSellerId()).stream().map(notice -> new PublicDtos.Notice(notice.getNoticeId(), notice.getNoticeType(), notice.getTitle(), notice.getContent())).toList(),
                 productViews);
     }
@@ -112,14 +112,14 @@ public class PublicSellerService {
         List<WeeklySchedule> weekly = schedules.findBySellerIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(seller.getSellerId()).stream()
                 .filter(schedule -> schedule.getDayOfWeek() == (short) date.getDayOfWeek().getValue()).toList();
         List<Reservation> booked = reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(seller.getSellerId(), date, date).stream()
-                .filter(reservation -> List.of("승인대기", "예약확정").contains(reservation.getStatus()) && reservation.getReservedTime() != null).toList();
+                .filter(reservation -> List.of("결제대기", "승인대기", "예약확정").contains(reservation.getStatus()) && reservation.getReservedTime() != null).toList();
         List<PublicDtos.Slot> result = new ArrayList<>();
         for (WeeklySchedule schedule : weekly) {
             for (LocalTime time = schedule.getStartTime(); !time.plusMinutes(duration).isAfter(schedule.getEndTime()); time = time.plusMinutes(15)) {
                 LocalTime slotStart = time;
                 LocalTime end = slotStart.plusMinutes(duration);
                 boolean available = booked.stream().noneMatch(reservation -> slotStart.isBefore(reservation.getReservedTime().plusMinutes(reservation.getDurationMin())) && reservation.getReservedTime().isBefore(end));
-                result.add(new PublicDtos.Slot(date, slotStart, duration, available, available ? null : "이미 예약된 시간"));
+                result.add(new PublicDtos.Slot(date, slotStart, end, duration, available, available ? null : "이미 예약된 시간"));
             }
         }
         return result;

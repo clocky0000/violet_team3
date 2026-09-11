@@ -36,7 +36,7 @@ public class PaymentRefund {
 
     private Integer fee;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = 200)
     private String reason;
 
     @Column(nullable = false, length = 10)
@@ -64,7 +64,7 @@ public class PaymentRefund {
         this.amount = amount;
         this.vat = vat;
         this.taxFreeAmount = taxFreeAmount;
-        this.reason = reason;
+        this.reason = limit(reason, 200);
         this.status = "처리중";
         this.requestedAt = LocalDateTime.now();
         this.updatedAt = this.requestedAt;
@@ -99,14 +99,34 @@ public class PaymentRefund {
         this.taxFreeAmount = taxFreeAmount;
         this.fee = fee;
         this.status = "완료";
+        this.failureCode = null;
+        this.failureMessage = null;
         this.completedAt = LocalDateTime.now();
     }
 
     public void failed(String code, String message) {
         this.status = "실패";
-        this.failureCode = code;
-        this.failureMessage = message;
+        this.failureCode = limit(code, 40);
+        this.failureMessage = limit(message, 255);
+        this.completedAt = null;
     }
 
-    public void processing() { this.status = "처리중"; }
+    public void processing() {
+        this.status = "처리중";
+        this.failureCode = null;
+        this.failureMessage = null;
+        this.completedAt = null;
+    }
+
+    public void processing(String providerRefundId) {
+        this.providerRefundId = providerRefundId;
+        this.status = "처리중";
+        this.failureCode = null;
+        this.failureMessage = null;
+        this.completedAt = null;
+    }
+
+    private String limit(String value, int maxLength) {
+        return value == null || value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
 }

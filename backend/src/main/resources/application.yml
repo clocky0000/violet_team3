@@ -35,6 +35,16 @@ app:
 reservation:
   require-payment-for-approval: ${RESERVATION_REQUIRE_PAYMENT_FOR_APPROVAL:true}
 
+payment:
+  mode: ${PAYMENT_MODE:mock}
+
+point3:
+  api-url: ${POINT3_API_URL:https://api.point3.io}
+  client-id: ${POINT3_CLIENT_ID:}
+  access-token: ${POINT3_ACCESS_TOKEN:}
+  connect-timeout: ${POINT3_CONNECT_TIMEOUT:3s}
+  read-timeout: ${POINT3_READ_TIMEOUT:10s}
+
 solapi:
   sms:
     enabled: ${SOLAPI_SMS_ENABLED:false}

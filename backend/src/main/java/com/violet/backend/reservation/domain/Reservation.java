@@ -92,9 +92,10 @@ public class Reservation {
     }
 
     public static Reservation create(Long customerId,Long sellerId,Long productId,Long optionId,String orderCode,String name,String contactMethod,String contactValue,String notifyPhone,java.time.LocalDate date,java.time.LocalTime time,Short duration,Short questionCount,JsonNode contents,String topic,String topicOther,String situation,JsonNode preAnswers,String memo){
-        Reservation r=new Reservation();r.customerId=customerId;r.sellerId=sellerId;r.productId=productId;r.productOptionId=optionId;r.orderCode=orderCode;r.customerName=name;r.contactMethod=contactMethod;r.contactValue=contactValue;r.notifyPhone=notifyPhone;r.reservedDate=date;r.reservedTime=time;r.durationMin=duration;r.questionCount=questionCount;r.questionContents=contents;r.topicCode=topic;r.topicOther=topicOther;r.currentSituation=situation;r.preQuestionAnswers=preAnswers;r.customerMemo=memo;r.agreedTerms=true;r.agreedPrivacy=true;r.status="승인대기";r.requestedAt=java.time.LocalDateTime.now();r.updatedAt=r.requestedAt;return r;
+        Reservation r=new Reservation();r.customerId=customerId;r.sellerId=sellerId;r.productId=productId;r.productOptionId=optionId;r.orderCode=orderCode;r.customerName=name;r.contactMethod=contactMethod;r.contactValue=contactValue;r.notifyPhone=notifyPhone;r.reservedDate=date;r.reservedTime=time;r.durationMin=duration;r.questionCount=questionCount;r.questionContents=contents;r.topicCode=topic;r.topicOther=topicOther;r.currentSituation=situation;r.preQuestionAnswers=preAnswers;r.customerMemo=memo;r.agreedTerms=true;r.agreedPrivacy=true;r.status="결제대기";r.requestedAt=java.time.LocalDateTime.now();r.updatedAt=r.requestedAt;return r;
     }
     public void setAccessTokenHash(String hash){accessTokenHash=hash;accessTokenCreatedAt=java.time.LocalDateTime.now();}
+    public void paymentCompleted(){if("결제대기".equals(status))status="승인대기";}
     public void approve(){if(!"승인대기".equals(status))throw new IllegalStateException("승인대기 상태가 아닙니다.");status="예약확정";approvedAt=java.time.LocalDateTime.now();}
     public void complete(){if(!"예약확정".equals(status))throw new IllegalStateException("예약확정 상태가 아닙니다.");status="진행완료";completedAt=java.time.LocalDateTime.now();}
     public void cancel(String reason){status="고객취소";cancelReason=reason;}

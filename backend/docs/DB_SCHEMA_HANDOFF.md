@@ -1,6 +1,6 @@
 # Violet DB 스키마 인수인계 (현재 코드 기준)
 
-이 문서는 Riido의 초기 ERD를 기준으로 현재 Flyway migration(V1~V8)이 적용된 최종 구조를 정리한 것입니다. 프론트엔드는 DB를 직접 조회하지 않고 API만 호출하지만, JSON 필드와 화면 기능의 의미를 이해할 때 참고합니다.
+이 문서는 Riido의 초기 ERD를 기준으로 현재 Flyway migration(V1~V15)이 적용된 최종 구조를 정리한 것입니다. 프론트엔드는 DB를 직접 조회하지 않고 API만 호출하지만, JSON 필드와 화면 기능의 의미를 이해할 때 참고합니다.
 
 ## 초기 ERD에서 변경된 핵심
 
@@ -69,18 +69,20 @@
 
 ### 결제·환불 컬럼
 
-P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 다음 이름을 변경했습니다.
+P3 식별자에 종속된 컬럼명을 일반 결제 제공자 식별자명으로 정리하면서 V7에서 다음 이름을 변경했고, V10에서 각 결제가 사용한 제공자(`MOCK` 또는 `POINT3`)를 보존하는 `payment.provider`를 추가했습니다.
 
 초기 Riido ERD에 없던 결제 관련 구현 컬럼도 현재 스키마에 포함되어 있습니다: payment.product_name_snapshot(결제 당시 상품명), payment_refund.failure_message(환불 실패 상세).
 
 | 초기 ERD | 현재 컬럼 | 의미 |
 |---|---|---|
-| `payment.p3_session_id` | `payment.session_id` | 모의 결제 세션 ID |
-| `payment.p3_client_id` | `payment.client_id` | 모의 가맹점/클라이언트 식별자 |
-| `payment.p3_payer_id` | `payment.payer_id` | 모의 결제자 식별자 |
-| `payment_refund.p3_refund_id` | `payment_refund.provider_refund_id` | 환불 제공자 식별자. 현재 모의 값 |
+| `payment.p3_session_id` | `payment.session_id` | 결제 제공자 세션 ID |
+| `payment.p3_client_id` | `payment.client_id` | 결제 제공자 클라이언트 식별자 |
+| `payment.p3_payer_id` | `payment.payer_id` | 결제 제공자 결제자 식별자 |
+| `payment_refund.p3_refund_id` | `payment_refund.provider_refund_id` | 결제 제공자 환불 항목 식별자 |
 
-`payment.product_name_snapshot`, 금액/세금/상태/결과 컬럼은 유지됩니다. `payment_refund`의 환불 이력과 idempotency key도 유지됩니다. 현재 외부 P3 API를 호출하지 않습니다.
+`payment.product_name_snapshot`, 금액/세금/상태/결과 컬럼은 유지됩니다. `payment_refund`의 환불 이력과 idempotency key도 유지됩니다. 환불은 `payment.provider`를 기준으로 원 결제 제공자에 전달합니다. P3 Access Token은 DB가 아닌 서버 환경변수에 보관합니다.
+
+V11은 같은 예약에서 `결제실패`뿐 아니라 `환불완료` 결제도 이력으로 남긴 채 새 결제를 만들 수 있도록 활성 결제 유일 인덱스를 조정합니다.
 
 ## 현재 테이블·컬럼 요약
 
@@ -88,15 +90,17 @@ P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 �
 `seller_id`, `phone_number`, `password_hash`, `display_name`, `profile_intro`, `profile_image_url`, `cancel_deadline_min`, `bank_name`, `bank_account`, `bank_holder_name`, `created_at`, `updated_at`, `public_slug`, `booking_notice`, `cancel_policy`, `timezone`, `kakao_channel_url`
 
 ### `customer`
-`customer_id`, `phone_number`, `created_at`, `updated_at`
+`customer_id`, `phone_number`, `p3_payer_id`, `created_at`, `updated_at`
 
-`phone_number`는 고객 예약의 알림 전화번호를 하이픈 제거한 숫자로 저장합니다. 고객 계정 로그인/인증을 의미하지 않습니다.
+`phone_number`는 고객 예약의 알림 전화번호를 하이픈 제거한 숫자로 저장합니다. 고객 계정 로그인/인증을 의미하지 않습니다. `p3_payer_id`는 P3 결제가 완료된 뒤 제공자 세션에서 검증된 값만 저장하며, 다음 예약의 point3 세션 응답에 재결제 식별값으로 반환됩니다.
 
 ### `seller_tag`
 `tag_id`, `seller_id`, `label`, `display_order`
 
 ### `channel`
-`channel_id`, `seller_id`, `channel_type`, `channel_url`, `channel_label`, `is_active`, `display_order`
+`channel_id`, `seller_id`, `channel_type`, `channel_url`, `channel_label`, `is_active`, `is_representative`, `display_order`
+
+`is_representative`는 고객 문의에 우선 노출할 대표 채널 여부입니다. 대표 채널은 활성 채널에만 설정할 수 있으며 서비스에서 셀러별 최대 2개를 보장합니다.
 
 ### `product`
 `product_id`, `seller_id`, `product_type`, `name`, `duration_min`, `unit_price`, `description`, `display_order`, `created_at`, `updated_at`, `max_question_count`, `question_price`, `is_active`, `subject_enabled`, `current_situation_enabled`
@@ -126,12 +130,18 @@ P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 �
 - 질문제: `question_count`, `question_contents` 사용. `reserved_time`, `duration_min`은 `NULL`.
 - `question_contents`는 질문 개수와 길이가 같은 JSON 배열입니다. 예: [{"no":1,"content":"첫 번째 질문"}]
 - `pre_question_answers`는 사전 질문 답변 배열입니다. 예: [{"no":1,"answer":"답변 내용"}]
+- 예약 상태는 생성 직후 `결제대기`, 결제 완료 확인 후 `승인대기`, 셀러 승인 후 `예약확정` 순서입니다. `결제대기`도 결제 진행 중 중복 예약을 막기 위해 해당 시간 슬롯을 점유합니다.
 
 ### `payment`
-`payment_id`, `reservation_id`, `session_id`, `client_id`, `payer_id`, `product_name_snapshot`, `amount`, `supply_amount`, `vat`, `tax_free_amount`, `taxation_type`, `trade_opt`, `status`, `outcome_code`, `outcome_message`, `captured_at`, `created_at`, `updated_at`
+`payment_id`, `reservation_id`, `provider`, `session_id`, `client_id`, `payer_id`, `product_name_snapshot`, `amount`, `supply_amount`, `vat`, `tax_free_amount`, `taxation_type`, `trade_opt`, `status`, `outcome_code`, `outcome_message`, `captured_at`, `created_at`, `updated_at`
 
 ### `payment_refund`
 `refund_id`, `payment_id`, `provider_refund_id`, `idempotency_key`, `amount`, `vat`, `tax_free_amount`, `fee`, `reason`, `status`, `failure_code`, `failure_message`, `requested_at`, `completed_at`, `updated_at`
+
+### `payment_fortune`
+`payment_fortune_id`, `payment_id`, `selected_position`, `card_code`, `drawn_at`
+
+결제 완료 화면의 오늘의 카드 결과를 저장합니다. `payment_id`는 유일값이라 결제 건당 한 번만 결과가 생성되며, 같은 요청을 재시도해도 최초 결과를 반환합니다. 카드 이미지는 DB에 저장하지 않고 프론트가 `card_code`로 정적 이미지를 선택합니다.
 
 ### `seller_weekly_schedule`
 `weekly_schedule_id`, `seller_id`, `day_of_week`, `start_time`, `end_time`, `is_active`
@@ -160,6 +170,6 @@ P3 실결제 연동을 제거하고 모의 결제로 전환하면서 V7에서 �
 
 ## migration 순서
 
-`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql` → `V9__reservation_change_request_received_at.sql`
+`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql` → `V9__reservation_change_request_received_at.sql` → `V10__payment_provider.sql` → `V11__allow_payment_after_full_refund.sql` → `V12__customer_point3_payer.sql` → `V13__representative_channels.sql` → `V14__payment_fortune.sql` → `V15__reservation_payment_pending.sql`
 
 DB를 새로 만들 때는 Flyway가 이 순서대로 자동 적용합니다. 기존 DB에서 V1만 수동 실행하지 말고 애플리케이션을 통해 전체 migration을 적용해야 합니다.

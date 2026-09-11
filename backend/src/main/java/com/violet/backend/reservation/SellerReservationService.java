@@ -100,10 +100,13 @@ public class SellerReservationService {
 
     @Transactional
     public PublicDtos.ReservationView approve(Long sellerId, Long reservationId, String reason) {
-        Reservation reservation = owner(sellerId, reservationId);
+        Reservation reservation = ownerForUpdate(sellerId, reservationId);
         if (requirePayment) {
-            Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservationId).orElse(null);
+            Payment payment = paymentService.findPaymentForReservationForUpdate(reservationId);
             if (payment == null || !"결제완료".equals(payment.getStatus())) throw new BadRequestException("결제완료 상태의 예약만 승인할 수 있습니다.");
+            if (paymentService.hasPendingRefund(payment.getPaymentId())) {
+                throw new BadRequestException("환불 처리 결과를 확인한 후 예약을 승인할 수 있습니다.");
+            }
         }
         reservation.approve();
         notifications.approved(reservation);
@@ -112,11 +115,14 @@ public class SellerReservationService {
 
     @Transactional
     public PublicDtos.ReservationView reject(Long sellerId, Long reservationId, String reason) {
-        Reservation reservation = owner(sellerId, reservationId);
+        Reservation reservation = ownerForUpdate(sellerId, reservationId);
         if (!"승인대기".equals(reservation.getStatus())) throw new BadRequestException("승인 대기 예약만 거절할 수 있습니다.");
         String rejectReason = reason == null || reason.isBlank() ? "셀러가 예약을 거절했습니다." : reason;
         PaymentDtos.RefundResponse refund = null;
-        Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservationId).orElse(null);
+        Payment payment = paymentService.findPaymentForReservation(reservationId);
+        if (payment != null && "처리중".equals(payment.getStatus())) {
+            throw new BadRequestException("결제 결과를 확인한 후 예약을 거절할 수 있습니다.");
+        }
         if (payment != null && "결제완료".equals(payment.getStatus())) {
             refund = paymentService.refundFull(payment.getPaymentId(), "셀러 예약 거절: " + rejectReason);
             if (!"완료".equals(refund.status())) throw new BadRequestException("자동 환불에 실패하여 예약을 거절하지 못했습니다.");
@@ -132,7 +138,7 @@ public class SellerReservationService {
 
     @Transactional
     public PublicDtos.ReservationView complete(Long sellerId, Long reservationId) {
-        Reservation reservation = owner(sellerId, reservationId);
+        Reservation reservation = ownerForUpdate(sellerId, reservationId);
         reservation.complete();
         return customerReservations.toView(reservation);
     }
@@ -166,10 +172,10 @@ public class SellerReservationService {
 
     @Transactional
     public SellerCancellationDtos.DecisionResponse decideCancellation(Long sellerId, Long changeRequestId, String decision, String reason) {
-        ReservationChangeRequest request = changes.findById(changeRequestId)
+        ReservationChangeRequest request = changes.findByIdForUpdate(changeRequestId)
                 .orElseThrow(() -> new NotFoundException("취소 요청을 찾을 수 없습니다."));
         if (!"취소".equals(request.getRequestType())) throw new BadRequestException("취소 요청이 아닙니다.");
-        Reservation reservation = owner(sellerId, request.getReservationId());
+        Reservation reservation = ownerForUpdate(sellerId, request.getReservationId());
         if (!"요청".equals(request.getStatus())) throw new BadRequestException("이미 처리된 취소 요청입니다.");
 
         PaymentDtos.RefundResponse refund = null;
@@ -185,8 +191,9 @@ public class SellerReservationService {
 
     @Transactional
     public PublicDtos.ReservationView decideChange(Long sellerId, Long changeRequestId, String decision, String reason) {
-        ReservationChangeRequest request = changes.findById(changeRequestId).orElseThrow(() -> new NotFoundException("변경 요청을 찾을 수 없습니다."));
-        Reservation reservation = owner(sellerId, request.getReservationId());
+        ReservationChangeRequest request = changes.findByIdForUpdate(changeRequestId)
+                .orElseThrow(() -> new NotFoundException("변경 요청을 찾을 수 없습니다."));
+        Reservation reservation = ownerForUpdate(sellerId, request.getReservationId());
         if (!"요청".equals(request.getStatus())) throw new BadRequestException("이미 처리된 변경 요청입니다.");
         if ("거절".equals(decision)) {
             request.reject(reason == null ? "셀러가 요청을 거절했습니다." : reason);
@@ -206,7 +213,10 @@ public class SellerReservationService {
     private PaymentDtos.RefundResponse approveCancellation(ReservationChangeRequest request, Reservation reservation, String reason) {
         String cancelReason = reason == null || reason.isBlank() ? "셀러가 고객 취소 요청을 승인했습니다." : reason;
         PaymentDtos.RefundResponse refund = null;
-        Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservation.getReservationId()).orElse(null);
+        Payment payment = paymentService.findPaymentForReservation(reservation.getReservationId());
+        if (payment != null && "처리중".equals(payment.getStatus())) {
+            throw new BadRequestException("결제 결과를 확인한 후 취소 요청을 처리할 수 있습니다.");
+        }
         if (payment != null && "결제완료".equals(payment.getStatus())) {
             refund = paymentService.refundFull(payment.getPaymentId(), "고객 취소 승인: " + cancelReason);
             if (!"완료".equals(refund.status())) throw new BadRequestException("자동 환불에 실패하여 취소를 승인하지 못했습니다.");
@@ -220,6 +230,13 @@ public class SellerReservationService {
 
     private Reservation owner(Long sellerId, Long reservationId) {
         Reservation reservation = reservations.findById(reservationId).orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
+        if (!sellerId.equals(reservation.getSellerId())) throw new BadRequestException("본인 예약만 처리할 수 있습니다.");
+        return reservation;
+    }
+
+    private Reservation ownerForUpdate(Long sellerId, Long reservationId) {
+        Reservation reservation = reservations.findByIdForUpdate(reservationId)
+                .orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
         if (!sellerId.equals(reservation.getSellerId())) throw new BadRequestException("본인 예약만 처리할 수 있습니다.");
         return reservation;
     }
@@ -240,7 +257,7 @@ public class SellerReservationService {
         if (!within) throw new BadRequestException("셀러 예약 가능 시간 밖입니다.");
         LocalTime end = time.plusMinutes(reservation.getDurationMin());
         for (Reservation other : reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(reservation.getSellerId(), date, date)) {
-            if (other.getReservationId().equals(reservation.getReservationId()) || other.getReservedTime() == null || !List.of("승인대기", "예약확정").contains(other.getStatus())) continue;
+            if (other.getReservationId().equals(reservation.getReservationId()) || other.getReservedTime() == null || !List.of("결제대기", "승인대기", "예약확정").contains(other.getStatus())) continue;
             LocalTime otherEnd = other.getReservedTime().plusMinutes(other.getDurationMin());
             if (time.isBefore(otherEnd) && other.getReservedTime().isBefore(end)) throw new BadRequestException("변경하려는 시간에 이미 예약이 있습니다.");
         }

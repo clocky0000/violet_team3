@@ -1,0 +1,1 @@
+ALTER TABLE customer ADD COLUMN p3_payer_id VARCHAR(64);

@@ -9,4 +9,5 @@ import java.util.Optional;
 public interface PaymentRefundRepository extends JpaRepository<PaymentRefund, Long> {
     List<PaymentRefund> findByPaymentIdOrderByRequestedAtDesc(Long paymentId);
     Optional<PaymentRefund> findTopByPaymentIdAndStatusOrderByRequestedAtDesc(Long paymentId, String status);
+    Optional<PaymentRefund> findByProviderRefundId(String providerRefundId);
 }

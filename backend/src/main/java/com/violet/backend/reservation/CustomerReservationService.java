@@ -6,7 +6,9 @@ import com.violet.backend.common.NotFoundException;
 import com.violet.backend.customer.domain.Customer;
 import com.violet.backend.customer.repository.CustomerRepository;
 import com.violet.backend.payment.domain.Payment;
+import com.violet.backend.payment.dto.PaymentDtos;
 import com.violet.backend.payment.repository.PaymentRepository;
+import com.violet.backend.payment.service.PaymentService;
 import com.violet.backend.publicapi.PublicDtos;
 import com.violet.backend.reservation.domain.Product;
 import com.violet.backend.reservation.domain.ProductOption;
@@ -23,7 +25,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.*;
@@ -44,14 +45,17 @@ public class CustomerReservationService {
     private final WeeklyScheduleRepository schedules;
     private final RecurringHolidayRepository recurringHolidays;
     private final ReservationLinkService links;
+    private final ReservationAccessService access;
     private final PaymentRepository payments;
+    private final PaymentService paymentService;
 
     public CustomerReservationService(SellerRepository sellers, CustomerRepository customers, ProductRepository products,
                                       ProductOptionRepository options, ProductQuestionRepository productQuestions,
                                       ProductTopicRepository topics, ReservationRepository reservations,
                                       ReservationChangeRequestRepository changes, HolidayRepository holidays,
                                       WeeklyScheduleRepository schedules, RecurringHolidayRepository recurringHolidays,
-                                      ReservationLinkService links, PaymentRepository payments) {
+                                      ReservationLinkService links, ReservationAccessService access, PaymentRepository payments,
+                                      PaymentService paymentService) {
         this.sellers = sellers;
         this.customers = customers;
         this.products = products;
@@ -64,7 +68,9 @@ public class CustomerReservationService {
         this.schedules = schedules;
         this.recurringHolidays = recurringHolidays;
         this.links = links;
+        this.access = access;
         this.payments = payments;
+        this.paymentService = paymentService;
     }
 
     @Transactional
@@ -86,16 +92,16 @@ public class CustomerReservationService {
                 req.productOptionId(), order, req.customerName(), req.contactMethod(), req.contactValue(), notifyPhone,
                 req.reservedDate(), req.reservedTime(), req.durationMin(), req.questionCount(), sqlNull(req.questionContents()),
                 req.topicCode(), req.topicOther(), req.currentSituation(), sqlNull(req.preQuestionAnswers()), req.customerMemo());
-        reservation.setAccessTokenHash(hash(token));
+        reservation.setAccessTokenHash(access.hash(token));
         reservation = reservations.save(reservation);
         return new PublicDtos.CreateReservationResponse(reservation.getReservationId(), order, token, links.publicUrl(reservation), reservation.getStatus(), estimate(product, req));
     }
 
     @Transactional
     public PublicDtos.ReservationView update(String order, String token, ReservationDtos.UpdateRequest req) {
-        Reservation current = byToken(order, token);
-        if (!"승인대기".equals(current.getStatus())) throw new BadRequestException("결제 전 승인대기 상태에서만 예약을 수정할 수 있습니다.");
-        Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(current.getReservationId()).orElse(null);
+        Reservation current = byTokenForUpdate(order, token);
+        if (!"결제대기".equals(current.getStatus())) throw new BadRequestException("결제 대기 상태에서만 예약을 수정할 수 있습니다.");
+        Payment payment = paymentService.findPaymentForReservationForUpdate(current.getReservationId());
         if (payment != null && !"결제실패".equals(payment.getStatus())) throw new BadRequestException("이미 결제가 시작된 예약은 수정할 수 없습니다.");
 
         Seller seller = sellers.findById(current.getSellerId()).orElseThrow(() -> new NotFoundException("셀러를 찾을 수 없습니다."));
@@ -116,30 +122,86 @@ public class CustomerReservationService {
         return toView(current);
     }
 
+    @Transactional
+    public PublicDtos.ReservationView changeSchedule(String order, String token, ReservationDtos.ScheduleChangeRequest req) {
+        Reservation reservation = byTokenForUpdate(order, token);
+        if (!"승인대기".equals(reservation.getStatus())) {
+            throw new BadRequestException("결제 완료 후 승인 대기 상태의 예약만 일정을 변경할 수 있습니다.");
+        }
+
+        Payment payment = paymentService.findPaymentForReservationForUpdate(reservation.getReservationId());
+        if (payment == null || !"결제완료".equals(payment.getStatus())) {
+            throw new BadRequestException("결제 완료 상태의 예약만 일정을 변경할 수 있습니다.");
+        }
+
+        Product product = product(reservation.getProductId());
+        Seller seller = sellers.findById(reservation.getSellerId())
+                .orElseThrow(() -> new NotFoundException("셀러를 찾을 수 없습니다."));
+        if ("시간제".equals(product.getProductType())) {
+            if (req.reservedTime() == null || reservation.getDurationMin() == null) {
+                throw new BadRequestException("시간제 예약은 변경할 시간을 입력해야 합니다.");
+            }
+            validateSlotInternal(seller, req.reservedDate(), req.reservedTime(), reservation.getDurationMin(), reservation.getReservationId());
+        } else if (req.reservedTime() != null) {
+            throw new BadRequestException("질문제 예약은 변경할 시간을 입력할 수 없습니다.");
+        }
+
+        reservation.changeSchedule(req.reservedDate(), req.reservedTime());
+        return toView(reservation);
+    }
+
     @Transactional(readOnly = true)
     public PublicDtos.ReservationView view(String order, String token) { return toView(byToken(order, token)); }
 
     @Transactional
     public PublicDtos.ReservationView cancel(String order, String token, ReservationDtos.CancelRequest req) {
-        Reservation r = byToken(order, token);
-        if (!List.of("승인대기", "예약확정").contains(r.getStatus())) throw new BadRequestException("현재 상태에서는 취소할 수 없습니다.");
-        if ("승인대기".equals(r.getStatus())) r.cancel(req.reason() == null ? "고객 취소" : req.reason());
-        else changes.save(ReservationChangeRequest.create(r.getReservationId(), "취소", null, null, req.reason()));
+        Reservation r = byTokenForUpdate(order, token);
+        if (!List.of("결제대기", "승인대기", "예약확정").contains(r.getStatus())) throw new BadRequestException("현재 상태에서는 취소할 수 없습니다.");
+        String reason = req.reason() == null || req.reason().isBlank() ? "고객 취소" : req.reason();
+        if (List.of("결제대기", "승인대기").contains(r.getStatus())) {
+            Payment payment = paymentService.findPaymentForReservation(r.getReservationId());
+            if (payment != null && "처리중".equals(payment.getStatus())) {
+                throw new BadRequestException("결제 결과를 확인한 후 취소를 요청할 수 있습니다.");
+            }
+            if (payment != null && "결제완료".equals(payment.getStatus())) {
+                PaymentDtos.RefundResponse refund = paymentService.refundFull(payment.getPaymentId(), "고객 취소: " + reason);
+                if (!"완료".equals(refund.status())) {
+                    throw new BadRequestException("자동 환불이 완료되지 않아 예약을 취소할 수 없습니다.");
+                }
+                r.cancel(reason);
+            } else {
+                r.cancel(reason);
+            }
+        } else {
+            if (changes.existsByReservationIdAndRequestTypeAndStatus(r.getReservationId(), "취소", "요청")) {
+                throw new BadRequestException("이미 처리 대기 중인 취소 요청이 있습니다.");
+            }
+            changes.save(ReservationChangeRequest.create(r.getReservationId(), "취소", null, null, reason));
+        }
         return toView(r);
     }
 
     @Transactional
     public PublicDtos.ReservationView requestChange(String order, String token, ReservationDtos.ChangeRequest req) {
-        Reservation r = byToken(order, token);
+        Reservation r = byTokenForUpdate(order, token);
         if (!"예약확정".equals(r.getStatus())) throw new BadRequestException("예약확정 상태에서만 변경 요청할 수 있습니다.");
         if (!"시간변경".equals(req.type())) throw new BadRequestException("변경 요청 유형은 시간변경이어야 합니다.");
         if (req.requestedDate() == null || req.requestedTime() == null) throw new BadRequestException("변경할 날짜와 시간을 입력해야 합니다.");
+        if (changes.existsByReservationIdAndRequestTypeAndStatus(r.getReservationId(), "시간변경", "요청")) {
+            throw new BadRequestException("이미 처리 대기 중인 시간 변경 요청이 있습니다.");
+        }
         changes.save(ReservationChangeRequest.create(r.getReservationId(), "시간변경", req.requestedDate(), req.requestedTime(), req.reason()));
         return toView(r);
     }
 
     public Reservation byToken(String order, String token) {
-        return reservations.findByOrderCodeAndAccessTokenHash(order, hash(token)).orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
+        return access.require(order, token);
+    }
+
+    private Reservation byTokenForUpdate(String order, String token) {
+        Long reservationId = access.requireId(order, token);
+        return reservations.findByIdForUpdate(reservationId)
+                .orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
     }
 
     public PublicDtos.ReservationView toView(Reservation r) {
@@ -222,7 +284,7 @@ public class CustomerReservationService {
         LocalTime end = time.plusMinutes(duration);
         for (Reservation r : reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(seller.getSellerId(), date, date)) {
             if (ignoredReservationId != null && ignoredReservationId.equals(r.getReservationId())) continue;
-            if (!List.of("승인대기", "예약확정").contains(r.getStatus()) || r.getReservedTime() == null) continue;
+            if (!List.of("결제대기", "승인대기", "예약확정").contains(r.getStatus()) || r.getReservedTime() == null) continue;
             if (time.isBefore(r.getReservedTime().plusMinutes(r.getDurationMin())) && r.getReservedTime().isBefore(end)) throw new BadRequestException("이미 예약된 시간입니다.");
         }
     }
@@ -236,6 +298,5 @@ public class CustomerReservationService {
     private void validatePhone(String value, String label) { if (value == null || !MOBILE_PHONE.matcher(value).matches()) throw new BadRequestException(label + "는 010-0000-0000 형식으로 입력해주세요."); }
     private String digits(String value) { return value.replaceAll("[^0-9]", ""); }
     private String orderCode() { return "VLT-" + Base64.getUrlEncoder().withoutPadding().encodeToString(UUID.randomUUID().toString().getBytes(StandardCharsets.UTF_8)).substring(0, 14).toUpperCase(); }
-    private String hash(String value) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); } catch (Exception e) { throw new IllegalStateException(e); } }
-    private String label(String status) { return switch (status) { case "승인대기" -> "결제 완료 · 승인 대기"; case "예약확정" -> "예약 확정"; case "거절" -> "예약 거절"; case "고객취소" -> "고객 취소"; case "진행완료" -> "진행 완료"; default -> status; }; }
+    private String label(String status) { return switch (status) { case "결제대기" -> "결제 대기"; case "승인대기" -> "결제 완료 · 승인 대기"; case "예약확정" -> "예약 확정"; case "거절" -> "예약 거절"; case "고객취소" -> "고객 취소"; case "진행완료" -> "진행 완료"; default -> status; }; }
 }

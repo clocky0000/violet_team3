@@ -2,7 +2,7 @@
   "info": {
     "name": "Violet Backend - Frontend Handoff",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "현재 백엔드 기준 기본 연계 흐름. 먼저 Auth, Seller setup, Public reservation, Payment, Seller decision 순서로 실행합니다."
+    "description": "현재 백엔드 기준 기본 연계 흐름. PAYMENT_MODE=mock 또는 point3 모두 같은 Payment 요청을 사용합니다."
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:8080" },
@@ -17,7 +17,10 @@
     { "key": "orderCode", "value": "" },
     { "key": "customerToken", "value": "" },
     { "key": "paymentId", "value": "" },
-    { "key": "sessionId", "value": "" }
+    { "key": "sessionId", "value": "" },
+    { "key": "payerId", "value": "" },
+    { "key": "channelId", "value": "" },
+    { "key": "changeRequestId", "value": "" }
   ],
   "item": [
     {
@@ -44,6 +47,13 @@
         { "name": "account", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/account" } },
         { "name": "me", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me" } },
         { "name": "products", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/products" } },
+        { "name": "channels", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/channels" } },
+        {
+          "name": "create representative channel",
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"channelType\": \"카카오채널\",\n  \"channelUrl\": \"https://pf.kakao.com/example\",\n  \"channelLabel\": \"대표 문의 채널\",\n  \"displayOrder\": 1,\n  \"active\": true,\n  \"representative\": true\n}" }, "url": "{{baseUrl}}/api/seller/me/channels" },
+          "event": [{ "listen": "test", "script": { "exec": ["const json = pm.response.json();", "if (json.channelId) pm.collectionVariables.set('channelId', json.channelId);"] } }]
+        },
+        { "name": "update representative channel", "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"channelType\": \"카카오채널\",\n  \"channelUrl\": \"https://pf.kakao.com/example\",\n  \"channelLabel\": \"대표 문의 채널\",\n  \"displayOrder\": 1,\n  \"active\": true,\n  \"representative\": false\n}" }, "url": "{{baseUrl}}/api/seller/me/channels/{{channelId}}" } },
         { "name": "weekly schedules", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/availability/weekly" } },
         { "name": "regular holidays", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/availability/regular-holidays" } }
       ]
@@ -55,23 +65,27 @@
         { "name": "availability", "request": { "method": "GET", "url": "{{baseUrl}}/api/public/sellers/{{sellerKey}}/availability?productId={{productId}}&productOptionId={{productOptionId}}&date=2026-08-30" } },
         {
           "name": "create reservation",
-          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"productId\": {{productId}},\n  \"productOptionId\": {{productOptionId}},\n  \"customerName\": \"라임\",\n  \"contactMethod\": \"전화\",\n  \"contactValue\": \"010-2222-3333\",\n  \"notifyPhone\": \"010-2222-3333\",\n  \"reservedDate\": \"2026-08-30\",\n  \"reservedTime\": \"10:00\",\n  \"durationMin\": 30,\n  \"questionCount\": null,\n  \"questionContents\": [],\n  \"topicCode\": \"LOVE\",\n  \"topicOther\": null,\n  \"currentSituation\": \"현재 상황과 고민\",\n  \"preQuestionAnswers\": {},\n  \"customerMemo\": null,\n  \"agreedTerms\": true,\n  \"agreedPrivacy\": true\n}" }, "url": "{{baseUrl}}/api/public/sellers/{{sellerKey}}/reservations" },
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"productId\": {{productId}},\n  \"productOptionId\": {{productOptionId}},\n  \"customerName\": \"라임\",\n  \"contactMethod\": \"전화\",\n  \"contactValue\": \"010-2222-3333\",\n  \"notifyPhone\": \"010-2222-3333\",\n  \"reservedDate\": \"2026-08-30\",\n  \"reservedTime\": \"10:00\",\n  \"durationMin\": 30,\n  \"questionCount\": null,\n  \"questionContents\": [],\n  \"topicCode\": \"LOVE\",\n  \"topicOther\": null,\n  \"currentSituation\": \"현재 상황과 고민\",\n  \"preQuestionAnswers\": [{ \"no\": 1, \"answer\": \"상담 전 전달할 내용\" }],\n  \"customerMemo\": null,\n  \"agreedTerms\": true,\n  \"agreedPrivacy\": true\n}" }, "url": "{{baseUrl}}/api/public/sellers/{{sellerKey}}/reservations" },
           "event": [{ "listen": "test", "script": { "exec": ["const json = pm.response.json();", "if (json.reservationId) pm.collectionVariables.set('reservationId', json.reservationId);", "if (json.orderCode) pm.collectionVariables.set('orderCode', json.orderCode);", "if (json.accessToken) pm.collectionVariables.set('customerToken', json.accessToken);"] } }]
         },
-        { "name": "reservation detail", "request": { "method": "GET", "url": "{{baseUrl}}/api/public/reservations/{{orderCode}}?token={{customerToken}}" } }
+        { "name": "reservation detail", "request": { "method": "GET", "url": "{{baseUrl}}/api/public/reservations/{{orderCode}}?token={{customerToken}}" } },
+        { "name": "cancel reservation or request cancellation", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{ \"reason\": \"고객 취소 요청\" }" }, "url": "{{baseUrl}}/api/public/reservations/{{orderCode}}/cancel?token={{customerToken}}" } }
       ]
     },
     {
-      "name": "Mock payment",
+      "name": "Payment (mock or Point3)",
       "item": [
         {
           "name": "create session",
-          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"reservationId\": {{reservationId}}\n}" }, "url": "{{baseUrl}}/api/payments/sessions" },
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Reservation-Token", "value": "{{customerToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"reservationId\": {{reservationId}}\n}" }, "url": "{{baseUrl}}/api/payments/sessions" },
           "event": [{ "listen": "test", "script": { "exec": ["const json = pm.response.json();", "if (json.paymentId) pm.collectionVariables.set('paymentId', json.paymentId);", "if (json.sessionId) pm.collectionVariables.set('sessionId', json.sessionId);"] } }]
         },
-        { "name": "capture", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"sessionId\": \"{{sessionId}}\",\n  \"payerId\": \"mock-payer\"\n}" }, "url": "{{baseUrl}}/api/payments/{{paymentId}}/capture" } },
-        { "name": "get payment", "request": { "method": "GET", "url": "{{baseUrl}}/api/payments/{{paymentId}}" } },
-        { "name": "refund summary", "request": { "method": "GET", "url": "{{baseUrl}}/api/payments/{{paymentId}}/refund-summary" } }
+        { "name": "capture", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Reservation-Token", "value": "{{customerToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"sessionId\": \"{{sessionId}}\",\n  \"payerId\": \"{{payerId}}\"\n}" }, "url": "{{baseUrl}}/api/payments/{{paymentId}}/capture" } },
+        { "name": "get payment", "request": { "method": "GET", "header": [{ "key": "X-Reservation-Token", "value": "{{customerToken}}" }], "url": "{{baseUrl}}/api/payments/{{paymentId}}" } },
+        { "name": "draw payment fortune", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "X-Reservation-Token", "value": "{{customerToken}}" }], "body": { "mode": "raw", "raw": "{\n  \"selectedPosition\": 1\n}" }, "url": "{{baseUrl}}/api/payments/{{paymentId}}/fortune" } },
+        { "name": "create refund", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"amount\": null,\n  \"vat\": null,\n  \"taxFreeAmount\": null,\n  \"reason\": \"테스트 환불\"\n}" }, "url": "{{baseUrl}}/api/payments/{{paymentId}}/refunds" } },
+        { "name": "refund list", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/payments/{{paymentId}}/refunds" } },
+        { "name": "refund summary", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/payments/{{paymentId}}/refund-summary" } }
       ]
     },
     {
@@ -81,6 +95,9 @@
         { "name": "question reservation list", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/questions?from=2026-08-01&to=2026-08-31" } },
         { "name": "approve reservation", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{ \"reason\": null }" }, "url": "{{baseUrl}}/api/seller/me/reservations/{{reservationId}}/approve" } },
         { "name": "reject reservation with auto refund", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{ \"reason\": \"일정상담 불가\" }" }, "url": "{{baseUrl}}/api/seller/me/reservations/{{reservationId}}/reject" } },
+        { "name": "cancellation request list", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/cancellation-requests?status=요청" } },
+        { "name": "cancellation request detail", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/cancellation-requests/{{changeRequestId}}" } },
+        { "name": "approve cancellation with auto refund", "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\n  \"decision\": \"승인\",\n  \"reason\": \"고객 취소 승인\"\n}" }, "url": "{{baseUrl}}/api/seller/me/cancellation-requests/{{changeRequestId}}/decision" } },
         { "name": "notifications", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{sellerToken}}" }], "url": "{{baseUrl}}/api/seller/me/reservations/{{reservationId}}/notifications" } }
       ]
     }

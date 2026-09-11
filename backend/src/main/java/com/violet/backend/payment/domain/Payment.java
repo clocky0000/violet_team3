@@ -1,7 +1,11 @@
 package com.violet.backend.payment.domain;
 
+import com.violet.backend.payment.gateway.PaymentProvider;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -20,6 +24,10 @@ public class Payment {
 
     @Column(name = "reservation_id", nullable = false)
     private Long reservationId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private PaymentProvider provider;
 
     @Column(name = "session_id", nullable = false, unique = true)
     private String sessionId;
@@ -71,8 +79,10 @@ public class Payment {
     protected Payment() {
     }
 
-    private Payment(Long reservationId, String sessionId, String clientId, String productName, Integer amount) {
+    private Payment(Long reservationId, PaymentProvider provider, String sessionId, String clientId,
+                    String productName, Integer amount) {
         this.reservationId = reservationId;
+        this.provider = provider;
         this.sessionId = sessionId;
         this.clientId = clientId;
         this.productNameSnapshot = productName;
@@ -82,8 +92,9 @@ public class Payment {
         this.updatedAt = this.createdAt;
     }
 
-    public static Payment created(Long reservationId, String sessionId, String clientId, String productName, Integer amount) {
-        return new Payment(reservationId, sessionId, clientId, productName, amount);
+    public static Payment created(Long reservationId, PaymentProvider provider, String sessionId,
+                                  String clientId, String productName, Integer amount) {
+        return new Payment(reservationId, provider, sessionId, clientId, productName, amount);
     }
 
     @PreUpdate
@@ -91,6 +102,7 @@ public class Payment {
 
     public Long getPaymentId() { return paymentId; }
     public Long getReservationId() { return reservationId; }
+    public PaymentProvider getProvider() { return provider; }
     public String getSessionId() { return sessionId; }
     public String getClientId() { return clientId; }
     public String getPayerId() { return payerId; }
@@ -115,29 +127,42 @@ public class Payment {
         this.tradeOpt = tradeOpt;
     }
 
-    public void beginCapture(String payerId) {
-        this.payerId = payerId;
+    public void beginCapture() {
         this.status = "처리중";
+    }
+
+    public void updatePayerId(String payerId) {
+        if (payerId != null && !payerId.isBlank()) this.payerId = payerId;
     }
 
     public void captured(String code, String message) {
         this.status = "결제완료";
-        this.outcomeCode = code;
-        this.outcomeMessage = message;
+        this.outcomeCode = limit(code, 50);
+        this.outcomeMessage = limit(message, 255);
         this.capturedAt = LocalDateTime.now();
     }
 
     public void failed(String code, String message) {
         this.status = "결제실패";
-        this.outcomeCode = code;
-        this.outcomeMessage = message;
+        this.outcomeCode = limit(code, 50);
+        this.outcomeMessage = limit(message, 255);
     }
 
     public void processing(String code, String message) {
         this.status = "처리중";
-        this.outcomeCode = code;
-        this.outcomeMessage = message;
+        this.outcomeCode = limit(code, 50);
+        this.outcomeMessage = limit(message, 255);
+    }
+
+    public void waiting(String code, String message) {
+        this.status = "생성";
+        this.outcomeCode = limit(code, 50);
+        this.outcomeMessage = limit(message, 255);
     }
 
     public void refunded() { this.status = "환불완료"; }
+
+    private String limit(String value, int maxLength) {
+        return value == null || value.length() <= maxLength ? value : value.substring(0, maxLength);
+    }
 }

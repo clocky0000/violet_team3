@@ -1,3 +1,3 @@
 package com.violet.backend.seller.repository;
-import com.violet.backend.seller.domain.Seller; import org.springframework.data.jpa.repository.JpaRepository; import java.util.Optional;
-public interface SellerRepository extends JpaRepository<Seller,Long>{Optional<Seller> findByPhoneNumber(String phoneNumber); boolean existsByPhoneNumber(String phoneNumber); Optional<Seller> findByPublicSlug(String publicSlug);}
+import com.violet.backend.seller.domain.Seller; import jakarta.persistence.LockModeType; import org.springframework.data.jpa.repository.JpaRepository; import org.springframework.data.jpa.repository.Lock; import org.springframework.data.jpa.repository.Query; import org.springframework.data.repository.query.Param; import java.util.Optional;
+public interface SellerRepository extends JpaRepository<Seller,Long>{Optional<Seller> findByPhoneNumber(String phoneNumber); boolean existsByPhoneNumber(String phoneNumber); Optional<Seller> findByPublicSlug(String publicSlug); @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select seller from Seller seller where seller.sellerId = :id") Optional<Seller> findByIdForUpdate(@Param("id") Long id);}

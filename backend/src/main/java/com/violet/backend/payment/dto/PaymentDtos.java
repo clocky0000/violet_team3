@@ -1,12 +1,15 @@
 package com.violet.backend.payment.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public final class PaymentDtos {
     private PaymentDtos() {}
@@ -17,7 +20,7 @@ public final class PaymentDtos {
 
     public record RefundRequest(
             @Positive Integer amount,
-            @Positive Integer vat,
+            @PositiveOrZero Integer vat,
             @PositiveOrZero Integer taxFreeAmount,
             @NotBlank @Size(max = 200) String reason
     ) {}
@@ -25,6 +28,8 @@ public final class PaymentDtos {
     public record PaymentResponse(
             Long paymentId,
             Long reservationId,
+            String paymentMode,
+            boolean clientCheckoutRequired,
             String sessionId,
             String clientId,
             String payerId,
@@ -63,5 +68,20 @@ public final class PaymentDtos {
             Integer refundedAmount,
             Integer refundableAmount,
             String status
+    ) {}
+
+    public record FortuneDrawRequest(
+            @NotNull @Min(1) @Max(3) Integer selectedPosition
+    ) {}
+
+    public record FortuneResponse(
+            Long paymentId,
+            Integer selectedPosition,
+            String cardCode,
+            String cardNameKo,
+            String cardNameEn,
+            String message,
+            List<String> keywords,
+            LocalDateTime drawnAt
     ) {}
 }

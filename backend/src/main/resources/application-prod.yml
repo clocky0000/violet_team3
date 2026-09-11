@@ -6,3 +6,6 @@ spring:
 app:
   seed:
     enabled: false
+
+payment:
+  mode: ${PAYMENT_MODE}

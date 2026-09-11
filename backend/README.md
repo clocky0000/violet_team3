@@ -20,9 +20,14 @@ Docker Compose는 기본적으로 `dev` 프로필로 실행되며, 최초 실행
 ## 프론트엔드 API 명세서
 - 새로 추가한 부분은 뤼이도 - 노션에도 적어놨습니다
 - [`docs/API_HANDOFF.md`](docs/API_HANDOFF.md): 현재 코드 기준 API, 요청 body, 상태 흐름, 화면 연계 순서
+- [`docs/PAYMENT_INTEGRATION.md`](docs/PAYMENT_INTEGRATION.md): mock/P3 전환, 결제·환불 계약, P3 운영 체크리스트
 - [`docs/DB_SCHEMA_HANDOFF.md`](docs/DB_SCHEMA_HANDOFF.md): 초기 ERD 대비 현재 테이블·컬럼 변경 내역
 - [`docs/violet-backend-handoff.postman_collection.json`](docs/violet-backend-handoff.postman_collection.json): 기본 예약→모의결제→셀러 처리 Postman Collection
 - [`.env.example`](.env.example): 비밀값을 제외한 실행 환경변수 예시
+
+## 결제 모드
+
+`.env`의 `PAYMENT_MODE=mock`은 모의 결제, `PAYMENT_MODE=point3`은 P3 실결제입니다. 실결제에는 `POINT3_ACCESS_TOKEN`도 필요하며, 값을 바꾼 뒤 backend를 재시작해야 합니다. 토큰 유무로 모드를 추측하지 않습니다.
 
 ## Solapi SMS
 
@@ -34,5 +39,4 @@ Docker Compose는 기본적으로 `dev` 프로필로 실행되며, 최초 실행
 - `docker-compose.aws.yml`: AWS RDS PostgreSQL을 사용하는 EC2 실행용
 
 API Base URL: http://EC2_PUBLIC_IP:8080 이니, 이에 맞춰 API 넣으면 될것같습니다
-
 

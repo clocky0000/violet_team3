@@ -115,23 +115,68 @@ public class SellerManagementService {
 
     @Transactional
     public Channel addChannel(Long id, SellerManagementDtos.ChannelRequest request) {
-        if (channels.countBySellerId(id) >= 5) throw new BadRequestException("외부 채널은 최대 5개까지 등록할 수 있습니다.");
-        return channels.save(Channel.create(id, request.channelType(), request.channelUrl(), request.channelLabel(), request.displayOrder() == null ? 0 : request.displayOrder()));
+        List<Channel> sellerChannels = channelsForUpdate(id);
+        if (sellerChannels.size() >= 5) throw new BadRequestException("문의 채널은 최대 5개까지 등록할 수 있습니다.");
+
+        boolean active = request.active() == null || request.active();
+        boolean representative = Boolean.TRUE.equals(request.representative());
+        if (representative && !active) throw new BadRequestException("활성화된 채널만 대표 문의 채널로 설정할 수 있습니다.");
+        if (representative && representativeCount(sellerChannels) >= 2) {
+            throw new BadRequestException("대표 문의 채널은 최대 2개까지 설정할 수 있습니다.");
+        }
+        if (active && representativeCount(sellerChannels) == 0) representative = true;
+
+        return channels.save(Channel.create(id, request.channelType(), request.channelUrl(), request.channelLabel(),
+                request.displayOrder() == null ? 0 : request.displayOrder(), active, representative));
     }
 
     @Transactional
     public Channel updateChannel(Long id, Long channelId, SellerManagementDtos.ChannelRequest request) {
+        List<Channel> sellerChannels = channelsForUpdate(id);
         Channel channel = channels.findById(channelId).orElseThrow(() -> new NotFoundException("채널을 찾을 수 없습니다."));
         if (!channel.getSellerId().equals(id)) throw new BadRequestException("본인 채널만 수정할 수 있습니다.");
-        channel.update(request.channelType(), request.channelUrl(), request.channelLabel(), request.displayOrder(), request.active());
+
+        boolean active = request.active() == null ? channel.isActive() : request.active();
+        boolean representative = request.representative() == null
+                ? channel.isRepresentative() : request.representative();
+        if (Boolean.TRUE.equals(request.representative()) && !active) {
+            throw new BadRequestException("활성화된 채널만 대표 문의 채널로 설정할 수 있습니다.");
+        }
+        if (!active) representative = false;
+        if (representative && !channel.isRepresentative() && representativeCount(sellerChannels) >= 2) {
+            throw new BadRequestException("대표 문의 채널은 최대 2개까지 설정할 수 있습니다.");
+        }
+
+        channel.update(request.channelType(), request.channelUrl(), request.channelLabel(), request.displayOrder(),
+                active, representative);
+        ensureRepresentative(sellerChannels);
         return channel;
     }
 
     @Transactional
     public void deleteChannel(Long id, Long channelId) {
+        List<Channel> sellerChannels = channelsForUpdate(id);
         Channel channel = channels.findById(channelId).orElseThrow(() -> new NotFoundException("채널을 찾을 수 없습니다."));
         if (!channel.getSellerId().equals(id)) throw new BadRequestException("본인 채널만 삭제할 수 있습니다.");
         channels.delete(channel);
+        sellerChannels.removeIf(item -> item.getChannelId().equals(channelId));
+        ensureRepresentative(sellerChannels);
+    }
+
+    private List<Channel> channelsForUpdate(Long sellerId) {
+        sellers.findByIdForUpdate(sellerId)
+                .orElseThrow(() -> new NotFoundException("셀러를 찾을 수 없습니다."));
+        return channels.findBySellerIdOrderByChannelIdAsc(sellerId);
+    }
+
+    private long representativeCount(List<Channel> sellerChannels) {
+        return sellerChannels.stream().filter(Channel::isActive).filter(Channel::isRepresentative).count();
+    }
+
+    private void ensureRepresentative(List<Channel> sellerChannels) {
+        if (representativeCount(sellerChannels) > 0) return;
+        sellerChannels.stream().filter(Channel::isActive).findFirst()
+                .ifPresent(channel -> channel.setRepresentative(true));
     }
 
     @Transactional(readOnly = true)
