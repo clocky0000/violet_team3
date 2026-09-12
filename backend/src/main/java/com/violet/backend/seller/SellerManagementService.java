@@ -2,14 +2,17 @@ package com.violet.backend.seller;
 
 import com.violet.backend.common.BadRequestException;
 import com.violet.backend.common.NotFoundException;
+import com.violet.backend.reservation.AvailabilityService;
 import com.violet.backend.reservation.domain.Product;
 import com.violet.backend.reservation.domain.ProductOption;
 import com.violet.backend.reservation.domain.ProductQuestion;
 import com.violet.backend.reservation.domain.ProductTopic;
+import com.violet.backend.reservation.domain.Reservation;
 import com.violet.backend.reservation.repository.ProductOptionRepository;
 import com.violet.backend.reservation.repository.ProductQuestionRepository;
 import com.violet.backend.reservation.repository.ProductRepository;
 import com.violet.backend.reservation.repository.ProductTopicRepository;
+import com.violet.backend.reservation.repository.ReservationRepository;
 import com.violet.backend.seller.domain.Channel;
 import com.violet.backend.seller.domain.Holiday;
 import com.violet.backend.seller.domain.Notice;
@@ -29,8 +32,13 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 public class SellerManagementService {
@@ -46,13 +54,17 @@ public class SellerManagementService {
     private final HolidayRepository holidays;
     private final RecurringHolidayRepository recurringHolidays;
     private final ProfileImageStorageService profileImages;
+    private final AvailabilityService availability;
+    private final ReservationRepository reservations;
 
     public SellerManagementService(SellerRepository sellers, SellerTagRepository tags, ChannelRepository channels,
                                    NoticeRepository notices, ProductRepository products, ProductOptionRepository options,
                                    ProductQuestionRepository questions, ProductTopicRepository topics,
-                                   WeeklyScheduleRepository schedules, HolidayRepository holidays,
-                                   RecurringHolidayRepository recurringHolidays,
-                                   ProfileImageStorageService profileImages) {
+                                    WeeklyScheduleRepository schedules, HolidayRepository holidays,
+                                    RecurringHolidayRepository recurringHolidays,
+                                    ProfileImageStorageService profileImages,
+                                    AvailabilityService availability,
+                                    ReservationRepository reservations) {
         this.sellers = sellers;
         this.tags = tags;
         this.channels = channels;
@@ -65,6 +77,8 @@ public class SellerManagementService {
         this.holidays = holidays;
         this.recurringHolidays = recurringHolidays;
         this.profileImages = profileImages;
+        this.availability = availability;
+        this.reservations = reservations;
     }
 
     @Transactional(readOnly = true)
@@ -205,6 +219,7 @@ public class SellerManagementService {
 
     @Transactional
     public SellerManagementDtos.ProductView saveProduct(Long id, Long productId, SellerManagementDtos.ProductRequest request) {
+        availability.lockSeller(id);
         if (!List.of("시간제", "질문제").contains(request.productType())) throw new BadRequestException("상품 유형은 시간제 또는 질문제입니다.");
         if ("시간제".equals(request.productType()) && (request.options() == null || request.options().isEmpty())) {
             throw new BadRequestException("시간제 상품은 하나 이상의 상담 시간을 선택해야 합니다.");
@@ -217,6 +232,12 @@ public class SellerManagementService {
         }
         if (request.options() != null && request.options().stream().map(SellerManagementDtos.OptionRequest::durationMin).distinct().count() != request.options().size()) {
             throw new BadRequestException("같은 상담 시간 옵션을 중복 등록할 수 없습니다.");
+        }
+        if (request.durationMin() != null && request.durationMin() % 5 != 0) {
+            throw new BadRequestException("상담 시간은 5분 단위로 입력해 주세요.");
+        }
+        if (request.options() != null && request.options().stream().anyMatch(option -> option.durationMin() % 5 != 0)) {
+            throw new BadRequestException("상담 시간 옵션은 5분 단위로 입력해 주세요.");
         }
         if (request.topics() != null && request.topics().size() > 3) {
             throw new BadRequestException("상담 주제는 최대 3개까지 등록할 수 있습니다.");
@@ -233,13 +254,58 @@ public class SellerManagementService {
         if (productId != null) product.update(request.productType(), request.name(), request.unitPrice(), request.durationMin(), request.description(), request.maxQuestionCount(), request.active());
         product.updatePreQuestionSettings(request.subjectEnabled(), request.currentSituationEnabled());
         product = products.save(product);
-        options.findByProductIdOrderByDisplayOrderAsc(product.getProductId()).forEach(options::delete);
+        List<ProductOption> existingOptions = options.findByProductIdOrderByDisplayOrderAsc(product.getProductId());
+        Map<Long, ProductOption> optionsById = new HashMap<>();
+        Map<Short, ProductOption> optionsByDuration = new HashMap<>();
+        existingOptions.forEach(option -> {
+            optionsById.put(option.getId(), option);
+            optionsByDuration.put(option.getDurationMin(), option);
+        });
+        Set<Long> retainedOptionIds = new HashSet<>();
+
+        if (request.options() != null) {
+            List<SellerManagementDtos.OptionRequest> orderedOptionRequests = new ArrayList<>(request.options());
+            orderedOptionRequests.sort(java.util.Comparator.comparing(option -> option.id() == null));
+            for (SellerManagementDtos.OptionRequest optionRequest : orderedOptionRequests) {
+                ProductOption option;
+                boolean durationChanged = false;
+                if (optionRequest.id() != null) {
+                    option = optionsById.get(optionRequest.id());
+                    if (option == null) throw new BadRequestException("현재 상품에 속하지 않은 상담 시간 옵션입니다.");
+                    ProductOption durationOwner = optionsByDuration.get(optionRequest.durationMin());
+                    if (durationOwner != null && !durationOwner.getId().equals(option.getId())) {
+                        throw new BadRequestException("해당 상담 시간으로 이미 등록된 옵션이 있습니다.");
+                    }
+                    if (!option.getDurationMin().equals(optionRequest.durationMin())) {
+                        optionsByDuration.remove(option.getDurationMin());
+                        optionsByDuration.put(optionRequest.durationMin(), option);
+                        durationChanged = true;
+                    }
+                } else {
+                    option = optionsByDuration.get(optionRequest.durationMin());
+                    if (option == null) {
+                        option = options.save(ProductOption.create(product.getProductId(), optionRequest.durationMin(),
+                                optionRequest.unitPrice(), optionRequest.description(),
+                                optionRequest.displayOrder() == null ? 0 : optionRequest.displayOrder(),
+                                optionRequest.active() == null || optionRequest.active()));
+                        optionsByDuration.put(optionRequest.durationMin(), option);
+                    }
+                }
+                option.update(optionRequest.durationMin(), optionRequest.unitPrice(), optionRequest.description(),
+                        optionRequest.displayOrder() == null ? 0 : optionRequest.displayOrder(),
+                        optionRequest.active() == null || optionRequest.active());
+                if (durationChanged) options.flush();
+                if (option.getId() != null) retainedOptionIds.add(option.getId());
+            }
+        }
+        existingOptions.stream()
+                .filter(option -> !retainedOptionIds.contains(option.getId()))
+                .forEach(ProductOption::deactivate);
+
         questions.findByProductIdOrderByDisplayOrderAsc(product.getProductId()).forEach(questions::delete);
         topics.findByProductIdOrderByDisplayOrderAsc(product.getProductId()).forEach(topics::delete);
-        options.flush();
         questions.flush();
         topics.flush();
-        if (request.options() != null) for (SellerManagementDtos.OptionRequest option : request.options()) options.save(ProductOption.create(product.getProductId(), option.durationMin(), option.unitPrice(), option.description(), option.displayOrder() == null ? 0 : option.displayOrder(), option.active() == null || option.active()));
         if (request.questions() != null) for (SellerManagementDtos.QuestionRequest question : request.questions()) questions.save(ProductQuestion.create(product.getProductId(), question.questionText(), question.required() == null || question.required(), question.displayOrder() == null ? 0 : question.displayOrder(), question.active() == null || question.active()));
         if (request.topics() != null) for (SellerManagementDtos.TopicRequest topic : request.topics()) topics.save(ProductTopic.create(product.getProductId(), topic.topicCode(), topic.label(), topic.displayOrder() == null ? 0 : topic.displayOrder(), topic.active() == null || topic.active()));
         return productView(product);
@@ -257,6 +323,7 @@ public class SellerManagementService {
 
     @Transactional
     public SellerManagementDtos.ProductView setProductActive(Long id, Long productId, boolean active) {
+        availability.lockSeller(id);
         Product product = products.findById(productId).orElseThrow(() -> new NotFoundException("상품을 찾을 수 없습니다."));
         if (!product.getSellerId().equals(id)) throw new BadRequestException("본인 상품만 수정할 수 있습니다.");
         product.update(null, null, null, null, null, null, active);
@@ -265,30 +332,97 @@ public class SellerManagementService {
 
     @Transactional
     public void deleteProduct(Long id, Long productId) {
+        availability.lockSeller(id);
         Product product = products.findById(productId).orElseThrow(() -> new NotFoundException("상품을 찾을 수 없습니다."));
         if (!product.getSellerId().equals(id)) throw new BadRequestException("본인 상품만 삭제할 수 있습니다.");
+        List<Reservation> productReservations = reservations.findByProductIdForUpdate(productId);
+        LocalDateTime now = LocalDateTime.now();
+        boolean hasActiveReservation = productReservations.stream().anyMatch(reservation ->
+                List.of("승인대기", "예약확정").contains(reservation.getStatus())
+                        || ("결제대기".equals(reservation.getStatus()) && !reservation.isPaymentExpired(now)));
+        if (hasActiveReservation) {
+            throw new BadRequestException("진행 중인 예약이 있어 상품을 삭제할 수 없습니다. 예약이 종료되거나 결제 시간이 만료된 후 다시 시도해 주세요.");
+        }
+        boolean missingSnapshot = productReservations.stream().anyMatch(reservation ->
+                reservation.getProductTypeSnapshot() == null
+                        || reservation.getProductNameSnapshot() == null
+                        || reservation.getPriceSnapshot() == null);
+        if (missingSnapshot) {
+            throw new BadRequestException("과거 예약의 상품 정보 보존이 완료되지 않아 삭제할 수 없습니다.");
+        }
+        productReservations.forEach(Reservation::detachProduct);
+        reservations.flush();
         products.delete(product);
+        products.flush();
     }
 
     @Transactional
     public List<WeeklySchedule> replaceSchedules(Long id, List<SellerManagementDtos.ScheduleRequest> requests) {
+        availability.lockSeller(id);
+        if (requests == null) throw new BadRequestException("예약 가능 시간 목록이 필요합니다.");
+        if (requests.stream().map(SellerManagementDtos.ScheduleRequest::dayOfWeek).distinct().count() != requests.size()) {
+            throw new BadRequestException("요일별 예약 시간은 하나만 등록할 수 있습니다.");
+        }
+        validateScheduleOverlaps(requests);
+        availability.ensureSchedulesKeepExistingBookings(id, requests.stream()
+                .map(request -> new AvailabilityService.ScheduleSpec(request.dayOfWeek(), request.startTime(),
+                        request.endTime(), request.endsNextDay()))
+                .toList());
         schedules.deleteBySellerId(id);
+        schedules.flush();
         List<WeeklySchedule> result = new ArrayList<>();
         for (SellerManagementDtos.ScheduleRequest request : requests) {
-            if (!request.startTime().isBefore(request.endTime())) throw new BadRequestException("예약 가능 시간의 시작은 종료보다 빨라야 합니다.");
-            result.add(schedules.save(WeeklySchedule.create(id, request.dayOfWeek(), request.startTime(), request.endTime())));
+            if (request.endsNextDay()) {
+                if (!request.startTime().isAfter(request.endTime())) {
+                    throw new BadRequestException("익일 종료 시간은 시작 시간보다 이른 시각이어야 합니다.");
+                }
+            } else if (!request.startTime().isBefore(request.endTime())) {
+                throw new BadRequestException("예약 가능 시간의 시작은 종료보다 빨라야 합니다.");
+            }
+            result.add(schedules.save(WeeklySchedule.create(id, request.dayOfWeek(), request.startTime(),
+                    request.endTime(), request.endsNextDay())));
         }
         return result;
+    }
+
+    private void validateScheduleOverlaps(List<SellerManagementDtos.ScheduleRequest> requests) {
+        Map<Integer, SellerManagementDtos.ScheduleRequest> byDay = new HashMap<>();
+        requests.forEach(request -> byDay.put((int) request.dayOfWeek(), request));
+        for (SellerManagementDtos.ScheduleRequest request : requests) {
+            if (!request.endsNextDay()) continue;
+            int nextDay = request.dayOfWeek() == 7 ? 1 : request.dayOfWeek() + 1;
+            SellerManagementDtos.ScheduleRequest following = byDay.get(nextDay);
+            if (following != null && request.endTime().isAfter(following.startTime())) {
+                throw new BadRequestException("익일 종료 시간과 다음 요일의 시작 시간이 겹칩니다.");
+            }
+        }
     }
 
     @Transactional(readOnly = true)
     public List<WeeklySchedule> schedules(Long id) { return schedules.findBySellerIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(id); }
 
+    @Transactional(readOnly = true)
+    public AvailabilityDtos.SettingsResponse availabilitySettings(Long id, LocalDate from, LocalDate to) {
+        if (from == null || to == null || to.isBefore(from) || to.isAfter(from.plusYears(1))) {
+            throw new BadRequestException("휴무일 조회 기간은 1년 이내로 입력해 주세요.");
+        }
+        return new AvailabilityDtos.SettingsResponse(schedules(id), recurringHolidays(id), holidays(id, from, to),
+                availability.slotIntervalMinutes(id));
+    }
+
+    @Transactional(readOnly = true)
+    public AvailabilityDtos.SlotIntervalResponse slotInterval(Long id) {
+        return new AvailabilityDtos.SlotIntervalResponse(availability.slotIntervalMinutes(id));
+    }
+
     @Transactional
     public Holiday addHoliday(Long id, SellerManagementDtos.HolidayRequest request) {
+        availability.lockSeller(id);
         if (holidays.existsBySellerIdAndHolidayDate(id, request.holidayDate())) throw new BadRequestException("이미 등록된 휴무일입니다.");
         if (request.recurring()) throw new BadRequestException("정기휴무는 요일 기준 API로 등록해야 합니다.");
-        return holidays.save(Holiday.create(id, request.holidayDate(), request.reason(), false, request.active() == null || request.active()));
+        boolean active = request.active() == null || request.active();
+        if (active) availability.ensureDateHasNoExistingBookings(id, request.holidayDate());
+        return holidays.save(Holiday.create(id, request.holidayDate(), request.reason(), false, active));
     }
 
     @Transactional(readOnly = true)
@@ -303,8 +437,10 @@ public class SellerManagementService {
 
     @Transactional
     public Holiday setHolidayActive(Long id, Long holidayId, boolean active) {
+        availability.lockSeller(id);
         Holiday holiday = holidays.findById(holidayId).orElseThrow(() -> new NotFoundException("휴무일을 찾을 수 없습니다."));
         if (!holiday.getSellerId().equals(id)) throw new BadRequestException("본인 휴무일만 수정할 수 있습니다.");
+        if (active && !holiday.isActive()) availability.ensureDateHasNoExistingBookings(id, holiday.getHolidayDate());
         holiday.update(null, active);
         return holiday;
     }
@@ -316,7 +452,12 @@ public class SellerManagementService {
 
     @Transactional
     public RecurringHoliday saveRecurringHoliday(Long id, SellerManagementDtos.RegularHolidayRequest request) {
+        availability.lockSeller(id);
         RecurringHoliday holiday = recurringHolidays.findBySellerIdAndDayOfWeek(id, (short) request.dayOfWeek()).orElse(null);
+        boolean activates = holiday == null
+                ? request.active() == null || request.active()
+                : Boolean.TRUE.equals(request.active()) && !holiday.isActive();
+        if (activates) availability.ensureWeekdaysHaveNoExistingBookings(id, Set.of((short) request.dayOfWeek()));
         if (holiday == null) {
             holiday = RecurringHoliday.create(id, (short) request.dayOfWeek(), request.reason(), request.active() == null || request.active());
         } else {
@@ -326,7 +467,30 @@ public class SellerManagementService {
     }
 
     @Transactional
+    public List<RecurringHoliday> replaceRecurringHolidays(Long id, AvailabilityDtos.RegularHolidaysBulkRequest request) {
+        availability.lockSeller(id);
+        Set<Short> desired = request.daysOfWeek().stream().map(Integer::shortValue).collect(java.util.stream.Collectors.toSet());
+        List<RecurringHoliday> existing = recurringHolidays.findBySellerIdOrderByDayOfWeekAsc(id);
+        Set<Short> newlyActivated = new HashSet<>(desired);
+        existing.stream().filter(RecurringHoliday::isActive).map(RecurringHoliday::getDayOfWeek)
+                .forEach(newlyActivated::remove);
+        availability.ensureWeekdaysHaveNoExistingBookings(id, newlyActivated);
+        for (RecurringHoliday holiday : existing) {
+            if (desired.remove(holiday.getDayOfWeek())) {
+                holiday.update(holiday.getReason(), true);
+            } else {
+                recurringHolidays.delete(holiday);
+            }
+        }
+        for (Short day : desired) {
+            recurringHolidays.save(RecurringHoliday.create(id, day, "정기 휴무", true));
+        }
+        return recurringHolidays.findBySellerIdOrderByDayOfWeekAsc(id);
+    }
+
+    @Transactional
     public void deleteRecurringHoliday(Long id, short dayOfWeek) {
+        availability.lockSeller(id);
         RecurringHoliday holiday = recurringHolidays.findBySellerIdAndDayOfWeek(id, dayOfWeek)
                 .orElseThrow(() -> new NotFoundException("정기휴무를 찾을 수 없습니다."));
         recurringHolidays.delete(holiday);

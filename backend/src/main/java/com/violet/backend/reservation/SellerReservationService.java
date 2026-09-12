@@ -21,6 +21,9 @@ import com.violet.backend.seller.domain.WeeklySchedule;
 import com.violet.backend.seller.repository.HolidayRepository;
 import com.violet.backend.seller.repository.WeeklyScheduleRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,14 +43,17 @@ public class SellerReservationService {
     private final CustomerReservationService customerReservations;
     private final NotificationService notifications;
     private final NotificationRepository notificationRepository;
+    private final AvailabilityService availability;
     private final boolean requirePayment;
 
+    @Autowired
     public SellerReservationService(ReservationRepository reservations, ReservationChangeRequestRepository changes,
                                     ProductRepository products, WeeklyScheduleRepository schedules, HolidayRepository holidays,
                                     PaymentRepository payments, CustomerReservationService customerReservations,
                                     PaymentService paymentService,
                                     NotificationService notifications,
                                     NotificationRepository notificationRepository,
+                                    AvailabilityService availability,
                                     @Value("${reservation.require-payment-for-approval:true}") boolean requirePayment) {
         this.reservations = reservations;
         this.changes = changes;
@@ -59,7 +65,17 @@ public class SellerReservationService {
         this.customerReservations = customerReservations;
         this.notifications = notifications;
         this.notificationRepository = notificationRepository;
+        this.availability = availability;
         this.requirePayment = requirePayment;
+    }
+
+    public SellerReservationService(ReservationRepository reservations, ReservationChangeRequestRepository changes,
+                                    ProductRepository products, WeeklyScheduleRepository schedules, HolidayRepository holidays,
+                                    PaymentRepository payments, CustomerReservationService customerReservations,
+                                    PaymentService paymentService, NotificationService notifications,
+                                    NotificationRepository notificationRepository, boolean requirePayment) {
+        this(reservations, changes, products, schedules, holidays, payments, customerReservations, paymentService,
+                notifications, notificationRepository, null, requirePayment);
     }
 
     @Transactional(readOnly = true)
@@ -69,7 +85,8 @@ public class SellerReservationService {
         if (end.isBefore(start) || end.isAfter(start.plusDays(366))) throw new BadRequestException("조회 기간은 1년 이내여야 합니다.");
         return reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(sellerId, start, end).stream()
                 .filter(r -> visibleForSchedule(r.getStatus(), status))
-                .filter(r -> products.findById(r.getProductId()).map(p -> "시간제".equals(p.getProductType())).orElse(false))
+                .filter(r -> "시간제".equals(r.getProductTypeSnapshot())
+                        || (r.getProductTypeSnapshot() == null && products.findById(r.getProductId()).map(p -> "시간제".equals(p.getProductType())).orElse(false)))
                 .map(customerReservations::toView).toList();
     }
 
@@ -80,13 +97,62 @@ public class SellerReservationService {
         if (end.isBefore(start) || end.isAfter(start.plusDays(366))) throw new BadRequestException("조회 기간은 1년 이내여야 합니다.");
         return reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(sellerId, start, end).stream()
                 .filter(r -> visibleForSchedule(r.getStatus(), status))
-                .filter(r -> products.findById(r.getProductId()).map(p -> "질문제".equals(p.getProductType())).orElse(false))
+                .filter(r -> "질문제".equals(r.getProductTypeSnapshot())
+                        || (r.getProductTypeSnapshot() == null && products.findById(r.getProductId()).map(p -> "질문제".equals(p.getProductType())).orElse(false)))
                 .map(customerReservations::toView).toList();
     }
 
     private boolean visibleForSchedule(String reservationStatus, String requestedStatus) {
         if (requestedStatus != null && !requestedStatus.isBlank()) return requestedStatus.equals(reservationStatus);
         return List.of("승인대기", "예약확정", "진행완료").contains(reservationStatus);
+    }
+
+    @Transactional(readOnly = true)
+    public SellerInboxDtos.ApplicationPage applications(Long sellerId, String status, String productType,
+                                                         int page, int size) {
+        String normalizedStatus = status == null || status.isBlank() ? "승인대기" : status;
+        if (!List.of("결제대기", "승인대기", "예약확정", "거절", "고객취소", "진행완료").contains(normalizedStatus)) {
+            throw new BadRequestException("지원하지 않는 예약 상태입니다.");
+        }
+        if (productType != null && !productType.isBlank() && !List.of("시간제", "질문제").contains(productType)) {
+            throw new BadRequestException("상품 유형은 시간제 또는 질문제입니다.");
+        }
+        if (page < 0 || size < 1 || size > 100) throw new BadRequestException("페이지 크기는 1부터 100까지입니다.");
+        Page<Reservation> result = reservations.findApplications(
+                sellerId, normalizedStatus,
+                productType == null || productType.isBlank() ? null : productType,
+                PageRequest.of(page, size));
+        List<SellerInboxDtos.ApplicationItem> items = result.getContent().stream().map(reservation -> {
+            Product product = reservation.getProductId() == null
+                    ? null : products.findById(reservation.getProductId()).orElse(null);
+            return new SellerInboxDtos.ApplicationItem(
+                    reservation.getReservationId(), reservation.getStatus(), statusLabel(reservation.getStatus()),
+                    reservation.getProductTypeSnapshot() != null ? reservation.getProductTypeSnapshot() : product == null ? null : product.getProductType(),
+                    reservation.getProductNameSnapshot() != null ? reservation.getProductNameSnapshot() : product == null ? null : product.getName(),
+                    reservation.getReservedDate(), reservation.getReservedTime(), reservation.getDurationMin(),
+                    reservation.getQuestionCount(), reservation.getContactMethod(), reservation.getRequestedAt());
+        }).toList();
+        return new SellerInboxDtos.ApplicationPage(items, result.getNumber(), result.getSize(),
+                result.getTotalElements(), result.getTotalPages());
+    }
+
+    @Transactional(readOnly = true)
+    public SellerInboxDtos.RequestSummary requestSummary(Long sellerId) {
+        return new SellerInboxDtos.RequestSummary(
+                reservations.countBySellerIdAndStatus(sellerId, "승인대기"),
+                changes.countSellerRequests(sellerId, "취소", "요청"));
+    }
+
+    private String statusLabel(String status) {
+        return switch (status) {
+            case "결제대기" -> "결제 대기";
+            case "승인대기" -> "승인 대기";
+            case "예약확정" -> "예약 확정";
+            case "거절" -> "예약 거절";
+            case "고객취소" -> "고객 취소";
+            case "진행완료" -> "진행 완료";
+            default -> status;
+        };
     }
 
     @Transactional(readOnly = true)
@@ -114,27 +180,65 @@ public class SellerReservationService {
     }
 
     @Transactional
-    public PublicDtos.ReservationView reject(Long sellerId, Long reservationId, String reason) {
+    public PublicDtos.ReservationView reject(Long sellerId, Long reservationId, ReservationDtos.SellerRejectRequest request) {
         Reservation reservation = ownerForUpdate(sellerId, reservationId);
         if (!"승인대기".equals(reservation.getStatus())) throw new BadRequestException("승인 대기 예약만 거절할 수 있습니다.");
-        String rejectReason = reason == null || reason.isBlank() ? "셀러가 예약을 거절했습니다." : reason;
+        Rejection rejection = rejection(request);
         PaymentDtos.RefundResponse refund = null;
         Payment payment = paymentService.findPaymentForReservation(reservationId);
         if (payment != null && "처리중".equals(payment.getStatus())) {
             throw new BadRequestException("결제 결과를 확인한 후 예약을 거절할 수 있습니다.");
         }
         if (payment != null && "결제완료".equals(payment.getStatus())) {
-            refund = paymentService.refundFull(payment.getPaymentId(), "셀러 예약 거절: " + rejectReason);
+            refund = paymentService.refundFull(payment.getPaymentId(), "셀러 예약 거절: " + rejection.finalReason());
             if (!"완료".equals(refund.status())) throw new BadRequestException("자동 환불에 실패하여 예약을 거절하지 못했습니다.");
         }
-        reservation.reject(rejectReason);
-        if (refund != null) {
-            notifications.rejectedWithRefund(reservation, refund.amount(), rejectReason);
+        if ("LEGACY".equals(rejection.code())) {
+            reservation.reject(rejection.finalReason());
         } else {
-            notifications.rejected(reservation);
+            reservation.reject(rejection.code(), rejection.message(), rejection.finalReason());
+        }
+        if (refund != null) {
+            notifications.rejectedWithRefund(reservation, refund.amount(), rejection.finalReason());
+        } else {
+            notifications.rejected(reservation, rejection.finalReason());
         }
         return customerReservations.toView(reservation);
     }
+
+    public PublicDtos.ReservationView reject(Long sellerId, Long reservationId, String reason) {
+        return reject(sellerId, reservationId, new ReservationDtos.SellerRejectRequest(null, null, reason));
+    }
+
+    private Rejection rejection(ReservationDtos.SellerRejectRequest request) {
+        if (request == null) throw new BadRequestException("거절 사유를 선택해 주세요.");
+        String code = request.reasonCode() == null ? null : request.reasonCode().trim().toUpperCase();
+        if (code == null || code.isBlank()) {
+            String legacyReason = trimToNull(request.reason());
+            if (legacyReason == null) throw new BadRequestException("거절 사유를 선택해 주세요.");
+            return new Rejection("LEGACY", legacyReason, legacyReason);
+        }
+        String label = switch (code) {
+            case "TIME_UNAVAILABLE" -> "해당 시간에 상담이 어려워요";
+            case "CANNOT_PROCEED" -> "상담 진행이 어려워요";
+            case "OTHER" -> "기타";
+            default -> throw new BadRequestException("지원하지 않는 거절 사유입니다.");
+        };
+        String message = trimToNull(request.message());
+        if ("OTHER".equals(code) && message == null) {
+            throw new BadRequestException("기타 사유를 선택하면 고객에게 전달할 메시지를 입력해야 합니다.");
+        }
+        String customerMessage = message == null ? label : message;
+        String finalReason = message == null || "OTHER".equals(code) ? customerMessage : label + " - " + message;
+        return new Rejection(code, customerMessage, finalReason);
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) return null;
+        return value.trim();
+    }
+
+    private record Rejection(String code, String message, String finalReason) {}
 
     @Transactional
     public PublicDtos.ReservationView complete(Long sellerId, Long reservationId) {
@@ -153,10 +257,9 @@ public class SellerReservationService {
     @Transactional(readOnly = true)
     public List<SellerCancellationDtos.RequestView> cancellationRequests(Long sellerId, String status) {
         List<ReservationChangeRequest> requests = status == null || status.isBlank()
-                ? changes.findByRequestTypeOrderByRequestedAtDesc("취소")
-                : changes.findByRequestTypeAndStatusOrderByRequestedAtDesc("취소", status);
+                ? changes.findSellerRequests(sellerId, "취소")
+                : changes.findSellerRequests(sellerId, "취소", status);
         return requests.stream()
-                .filter(request -> belongsTo(sellerId, request.getReservationId()))
                 .map(this::toCancellationView)
                 .toList();
     }
@@ -249,18 +352,20 @@ public class SellerReservationService {
         if (date == null || time == null) throw new BadRequestException("변경할 날짜와 시간이 필요합니다.");
         Product product = products.findById(reservation.getProductId()).orElseThrow(() -> new NotFoundException("상품을 찾을 수 없습니다."));
         if (!"시간제".equals(product.getProductType()) || reservation.getDurationMin() == null) throw new BadRequestException("질문제 예약은 시간 변경을 지원하지 않습니다.");
-        if (holidays.existsBySellerIdAndHolidayDate(reservation.getSellerId(), date)) throw new BadRequestException("해당 날짜는 휴무일입니다.");
-        int day = date.getDayOfWeek().getValue();
-        boolean within = schedules.findBySellerIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(reservation.getSellerId()).stream()
-                .filter(s -> s.getDayOfWeek() == day)
-                .anyMatch(s -> !time.isBefore(s.getStartTime()) && !time.plusMinutes(reservation.getDurationMin()).isAfter(s.getEndTime()));
-        if (!within) throw new BadRequestException("셀러 예약 가능 시간 밖입니다.");
-        LocalTime end = time.plusMinutes(reservation.getDurationMin());
-        for (Reservation other : reservations.findBySellerIdAndReservedDateBetweenOrderByReservedDateAscReservedTimeAsc(reservation.getSellerId(), date, date)) {
-            if (other.getReservationId().equals(reservation.getReservationId()) || other.getReservedTime() == null || !List.of("결제대기", "승인대기", "예약확정").contains(other.getStatus())) continue;
-            LocalTime otherEnd = other.getReservedTime().plusMinutes(other.getDurationMin());
-            if (time.isBefore(otherEnd) && other.getReservedTime().isBefore(end)) throw new BadRequestException("변경하려는 시간에 이미 예약이 있습니다.");
+        if (availability != null) {
+            availability.lockSeller(reservation.getSellerId());
+            availability.requireBookable(reservation.getSellerId(), date, time, reservation.getDurationMin(),
+                    reservation.getReservationId());
+            return;
         }
+        if (holidays.existsBySellerIdAndHolidayDateAndActiveTrue(reservation.getSellerId(), date)) {
+            throw new BadRequestException("해당 날짜는 휴무일입니다.");
+        }
+        boolean within = schedules.findBySellerIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(reservation.getSellerId()).stream()
+                .filter(schedule -> schedule.getDayOfWeek() == (short) date.getDayOfWeek().getValue())
+                .anyMatch(schedule -> !time.isBefore(schedule.getStartTime())
+                        && !time.plusMinutes(reservation.getDurationMin()).isAfter(schedule.getEndTime()));
+        if (!within) throw new BadRequestException("셀러 예약 가능 시간 밖입니다.");
     }
 
     private PublicDtos.ChangeRequest toChange(ReservationChangeRequest request) {
@@ -270,15 +375,18 @@ public class SellerReservationService {
     private SellerCancellationDtos.RequestView toCancellationView(ReservationChangeRequest request) {
         Reservation reservation = reservations.findById(request.getReservationId())
                 .orElseThrow(() -> new NotFoundException("예약을 찾을 수 없습니다."));
-        Product product = products.findById(reservation.getProductId()).orElse(null);
+        Product product = reservation.getProductId() == null
+                ? null : products.findById(reservation.getProductId()).orElse(null);
         Payment payment = payments.findTopByReservationIdOrderByCreatedAtDesc(reservation.getReservationId()).orElse(null);
         return new SellerCancellationDtos.RequestView(
                 request.getId(), reservation.getReservationId(), request.getRequestType(), request.getStatus(), reservation.getStatus(),
                 reservation.getCustomerName(), request.getRequestedAt(), request.getReceivedAt(), request.getReason(),
-                reservation.getReservedDate(), reservation.getReservedTime(), product == null ? null : product.getProductType(),
-                product == null ? null : product.getName(), reservation.getDurationMin(), reservation.getQuestionCount(), reservation.getContactMethod(),
+                reservation.getReservedDate(), reservation.getReservedTime(),
+                reservation.getProductTypeSnapshot() != null ? reservation.getProductTypeSnapshot() : product == null ? null : product.getProductType(),
+                reservation.getProductNameSnapshot() != null ? reservation.getProductNameSnapshot() : product == null ? null : product.getName(),
+                reservation.getDurationMin(), reservation.getQuestionCount(), reservation.getContactMethod(),
                 reservation.getContactValue(), reservation.getNotifyPhone(), payment == null ? null : payment.getPaymentId(),
-                payment == null ? null : payment.getAmount(), reservation.getQuestionContents(), reservation.getPreQuestionAnswers(),
+                payment == null ? null : payment.getAmount(), reservation.getQuestionContents(), customerReservations.preAnswersForView(reservation),
                 request.getResponseReason(), request.getRespondedAt());
     }
 }

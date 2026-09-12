@@ -27,7 +27,7 @@ public class Reservation {
     @Column(name = "seller_id", nullable = false)
     private Long sellerId;
 
-    @Column(name = "product_id", nullable = false)
+    @Column(name = "product_id")
     private Long productId;
     @Column(name="product_option_id") private Long productOptionId;
 
@@ -56,11 +56,23 @@ public class Reservation {
     @Column(name="pre_question_answers", columnDefinition="jsonb") @JdbcTypeCode(SqlTypes.JSON) private JsonNode preQuestionAnswers;
     @Column(name="customer_memo", columnDefinition="TEXT") private String customerMemo;
 
+    @Column(name="product_type_snapshot", length=10) private String productTypeSnapshot;
+    @Column(name="product_name_snapshot", length=100) private String productNameSnapshot;
+    @Column(name="product_option_description_snapshot", length=500) private String productOptionDescriptionSnapshot;
+    @Column(name="price_snapshot") private Integer priceSnapshot;
+    @Column(name="payment_expires_at") private LocalDateTime paymentExpiresAt;
+
     @Column(nullable = false, length = 10)
     private String status;
 
     @Column(name = "rejected_reason", length = 500)
     private String rejectedReason;
+
+    @Column(name = "rejection_reason_code", length = 40)
+    private String rejectionReasonCode;
+
+    @Column(name = "rejection_message", length = 500)
+    private String rejectionMessage;
 
     @Column(name = "rejected_at")
     private LocalDateTime rejectedAt;
@@ -78,16 +90,24 @@ public class Reservation {
 
     public Long getReservationId() { return reservationId; }
     public Long getSellerId() { return sellerId; }
-    public Long getCustomerId(){return customerId;} public Long getProductOptionId(){return productOptionId;} public String getOrderCode(){return orderCode;} public String getCustomerName(){return customerName;} public String getContactMethod(){return contactMethod;} public String getContactValue(){return contactValue;} public String getNotifyPhone(){return notifyPhone;} public java.time.LocalDate getReservedDate(){return reservedDate;} public java.time.LocalTime getReservedTime(){return reservedTime;} public Short getDurationMin(){return durationMin;} public JsonNode getQuestionContents(){return questionContents;} public String getTopicCode(){return topicCode;} public String getTopicOther(){return topicOther;} public String getCurrentSituation(){return currentSituation;} public boolean isAgreedTerms(){return agreedTerms;} public boolean isAgreedPrivacy(){return agreedPrivacy;} public java.time.LocalDateTime getRequestedAt(){return requestedAt;} public java.time.LocalDateTime getApprovedAt(){return approvedAt;} public java.time.LocalDateTime getCompletedAt(){return completedAt;} public String getAccessTokenHash(){return accessTokenHash;} public JsonNode getPreQuestionAnswers(){return preQuestionAnswers;} public String getCustomerMemo(){return customerMemo;}
+    public Long getCustomerId(){return customerId;} public Long getProductOptionId(){return productOptionId;} public String getOrderCode(){return orderCode;} public String getCustomerName(){return customerName;} public String getContactMethod(){return contactMethod;} public String getContactValue(){return contactValue;} public String getNotifyPhone(){return notifyPhone;} public java.time.LocalDate getReservedDate(){return reservedDate;} public java.time.LocalTime getReservedTime(){return reservedTime;} public Short getDurationMin(){return durationMin;} public JsonNode getQuestionContents(){return questionContents;} public String getTopicCode(){return topicCode;} public String getTopicOther(){return topicOther;} public String getCurrentSituation(){return currentSituation;} public boolean isAgreedTerms(){return agreedTerms;} public boolean isAgreedPrivacy(){return agreedPrivacy;} public java.time.LocalDateTime getRequestedAt(){return requestedAt;} public java.time.LocalDateTime getApprovedAt(){return approvedAt;} public java.time.LocalDateTime getCompletedAt(){return completedAt;} public String getAccessTokenHash(){return accessTokenHash;} public java.time.LocalDateTime getAccessTokenCreatedAt(){return accessTokenCreatedAt;} public JsonNode getPreQuestionAnswers(){return preQuestionAnswers;} public String getCustomerMemo(){return customerMemo;} public String getProductTypeSnapshot(){return productTypeSnapshot;} public String getProductNameSnapshot(){return productNameSnapshot;} public String getProductOptionDescriptionSnapshot(){return productOptionDescriptionSnapshot;} public Integer getPriceSnapshot(){return priceSnapshot;} public LocalDateTime getPaymentExpiresAt(){return paymentExpiresAt;}
     public Long getProductId() { return productId; }
     public Short getQuestionCount() { return questionCount; }
     public String getStatus() { return status; }
     public String getRejectedReason() { return rejectedReason; }
+    public String getRejectionReasonCode() { return rejectionReasonCode; }
+    public String getRejectionMessage() { return rejectionMessage; }
     public LocalDateTime getRejectedAt() { return rejectedAt; }
 
     public void reject(String reason) {
+        reject("LEGACY", reason, reason);
+    }
+
+    public void reject(String reasonCode, String message, String finalReason) {
         this.status = "거절";
-        this.rejectedReason = reason;
+        this.rejectionReasonCode = reasonCode;
+        this.rejectionMessage = message;
+        this.rejectedReason = finalReason;
         this.rejectedAt = LocalDateTime.now();
     }
 
@@ -95,6 +115,10 @@ public class Reservation {
         Reservation r=new Reservation();r.customerId=customerId;r.sellerId=sellerId;r.productId=productId;r.productOptionId=optionId;r.orderCode=orderCode;r.customerName=name;r.contactMethod=contactMethod;r.contactValue=contactValue;r.notifyPhone=notifyPhone;r.reservedDate=date;r.reservedTime=time;r.durationMin=duration;r.questionCount=questionCount;r.questionContents=contents;r.topicCode=topic;r.topicOther=topicOther;r.currentSituation=situation;r.preQuestionAnswers=preAnswers;r.customerMemo=memo;r.agreedTerms=true;r.agreedPrivacy=true;r.status="결제대기";r.requestedAt=java.time.LocalDateTime.now();r.updatedAt=r.requestedAt;return r;
     }
     public void setAccessTokenHash(String hash){accessTokenHash=hash;accessTokenCreatedAt=java.time.LocalDateTime.now();}
+    public void applySnapshot(String productType, String productName, String optionDescription, int price, LocalDateTime paymentExpiresAt){this.productTypeSnapshot=productType;this.productNameSnapshot=productName;this.productOptionDescriptionSnapshot=optionDescription;this.priceSnapshot=price;this.paymentExpiresAt=paymentExpiresAt;}
+    public boolean isPaymentExpired(LocalDateTime now){return "결제대기".equals(status) && paymentExpiresAt != null && !paymentExpiresAt.isAfter(now);}
+    public void renewPaymentDeadline(LocalDateTime paymentExpiresAt){this.paymentExpiresAt=paymentExpiresAt;}
+    public void detachProduct(){this.productId=null;this.productOptionId=null;}
     public void paymentCompleted(){if("결제대기".equals(status))status="승인대기";}
     public void approve(){if(!"승인대기".equals(status))throw new IllegalStateException("승인대기 상태가 아닙니다.");status="예약확정";approvedAt=java.time.LocalDateTime.now();}
     public void complete(){if(!"예약확정".equals(status))throw new IllegalStateException("예약확정 상태가 아닙니다.");status="진행완료";completedAt=java.time.LocalDateTime.now();}

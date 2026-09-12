@@ -1,6 +1,6 @@
 # Violet DB 스키마 인수인계 (현재 코드 기준)
 
-이 문서는 Riido의 초기 ERD를 기준으로 현재 Flyway migration(V1~V15)이 적용된 최종 구조를 정리한 것입니다. 프론트엔드는 DB를 직접 조회하지 않고 API만 호출하지만, JSON 필드와 화면 기능의 의미를 이해할 때 참고합니다.
+이 문서는 Riido의 초기 ERD를 기준으로 현재 Flyway migration(V1~V16)이 적용된 최종 구조를 정리한 것입니다. 프론트엔드는 DB를 직접 조회하지 않고 API만 호출하지만, JSON 필드와 화면 기능의 의미를 이해할 때 참고합니다.
 
 ## 초기 ERD에서 변경된 핵심
 
@@ -36,11 +36,13 @@
 
 | 컬럼 | 형식 | 용도 |
 |---|---|---|
-| `product_option_id` | `BIGINT` | 선택한 15/30/60분 옵션 FK |
+| `product_option_id` | `BIGINT` | 선택한 상담 시간 옵션 FK |
 | `access_token_hash` | `VARCHAR(128)` | 고객 익명 상세 조회 토큰의 SHA-256 해시 |
 | `access_token_created_at` | `TIMESTAMP` | 조회 토큰 생성 시각 |
 | `pre_question_answers` | `JSONB` | 상품 사전 질문에 대한 고객 답변 |
 | `customer_memo` | `TEXT` | 고객 추가 메모 |
+| `rejection_reason_code` | `VARCHAR(40)` | 구조화된 셀러 거절 사유 코드 |
+| `rejection_message` | `VARCHAR(500)` | 고객에게 전달할 거절 안내 메시지 |
 
 `order_code`와 원문 `accessToken` 조합으로 고객이 로그인 없이 조회합니다. 원문 토큰은 DB에 저장하지 않습니다.
 
@@ -108,7 +110,7 @@ V11은 같은 예약에서 `결제실패`뿐 아니라 `환불완료` 결제도 
 ### `product_option`
 `product_option_id`, `product_id`, `duration_min`, `unit_price`, `option_description`, `display_order`, `is_active`
 
-시간제 상품의 15분·30분·60분 선택값과 가격은 이 테이블의 여러 row로 저장됩니다. JSON 문자열 한 칸에 저장하지 않습니다.
+시간제 상품의 상담 시간과 가격은 이 테이블의 여러 row로 저장됩니다. 시간은 5~1440분 범위에서 5분 단위이며 JSON 문자열 한 칸에 저장하지 않습니다. 삭제된 옵션은 과거 예약의 FK 보존을 위해 row를 지우지 않고 비활성화합니다.
 
 ### `product_question`
 `product_question_id`, `product_id`, `question_text`, `is_required`, `display_order`, `is_active`
@@ -122,15 +124,17 @@ V11은 같은 예약에서 `결제실패`뿐 아니라 `환불완료` 결제도 
 `notice_type`은 레거시 호환용이며 현재 등록/수정 API의 입력값이 아닙니다.
 
 ### `reservation`
-`reservation_id`, `customer_id`, `seller_id`, `product_id`, `product_option_id`, `question_count`, `order_code`, `customer_name`, `contact_method`, `contact_value`, `notify_phone`, `reserved_date`, `reserved_time`, `duration_min`, `question_contents`, `topic_code`, `topic_other`, `current_situation`, `agreed_terms`, `agreed_privacy`, `requested_at`, `approved_at`, `completed_at`, `access_token_hash`, `access_token_created_at`, `pre_question_answers`, `customer_memo`, `status`, `rejected_reason`, `rejected_at`, `cancel_reason`, `updated_at`
+`reservation_id`, `customer_id`, `seller_id`, `product_id`, `product_option_id`, `question_count`, `order_code`, `customer_name`, `contact_method`, `contact_value`, `notify_phone`, `reserved_date`, `reserved_time`, `duration_min`, `question_contents`, `topic_code`, `topic_other`, `current_situation`, `agreed_terms`, `agreed_privacy`, `requested_at`, `approved_at`, `completed_at`, `access_token_hash`, `access_token_created_at`, `pre_question_answers`, `customer_memo`, `status`, `rejected_reason`, `rejection_reason_code`, `rejection_message`, `rejected_at`, `cancel_reason`, `product_type_snapshot`, `product_name_snapshot`, `product_option_description_snapshot`, `price_snapshot`, `payment_expires_at`, `updated_at`
 
 서비스 유형별 저장 규칙:
 
 - 시간제: `reserved_time`, `duration_min`, `product_option_id` 사용. `question_count`는 `NULL`.
 - 질문제: `question_count`, `question_contents` 사용. `reserved_time`, `duration_min`은 `NULL`.
 - `question_contents`는 질문 개수와 길이가 같은 JSON 배열입니다. 예: [{"no":1,"content":"첫 번째 질문"}]
-- `pre_question_answers`는 사전 질문 답변 배열입니다. 예: [{"no":1,"answer":"답변 내용"}]
-- 예약 상태는 생성 직후 `결제대기`, 결제 완료 확인 후 `승인대기`, 셀러 승인 후 `예약확정` 순서입니다. `결제대기`도 결제 진행 중 중복 예약을 막기 위해 해당 시간 슬롯을 점유합니다.
+- `pre_question_answers`는 예약 당시 문항까지 보존한 사전 질문 답변 배열입니다. 예: [{"no":1,"questionId":3,"questionText":"현재 상황을 설명해 주세요.","answer":"답변 내용"}]
+- 예약 상태는 생성 직후 `결제대기`, 결제 완료 확인 후 `승인대기`, 셀러 승인 후 `예약확정` 순서입니다. `결제대기`는 `payment_expires_at`까지 슬롯을 점유합니다.
+- 상품/옵션 편집과 무관하게 과거 예약 및 결제 금액을 유지하도록 상품 유형·이름·옵션 설명·금액을 예약 시점에 스냅샷으로 저장합니다.
+- `product_id`, `product_option_id`는 V18부터 nullable이며 상품 삭제 시 `ON DELETE SET NULL`로 연결만 해제됩니다. 취소·거절·진행완료·결제기한이 지난 미결제 예약의 화면과 결제 이력은 스냅샷으로 유지됩니다.
 
 ### `payment`
 `payment_id`, `reservation_id`, `provider`, `session_id`, `client_id`, `payer_id`, `product_name_snapshot`, `amount`, `supply_amount`, `vat`, `tax_free_amount`, `taxation_type`, `trade_opt`, `status`, `outcome_code`, `outcome_message`, `captured_at`, `created_at`, `updated_at`
@@ -144,9 +148,9 @@ V11은 같은 예약에서 `결제실패`뿐 아니라 `환불완료` 결제도 
 결제 완료 화면의 오늘의 카드 결과를 저장합니다. `payment_id`는 유일값이라 결제 건당 한 번만 결과가 생성되며, 같은 요청을 재시도해도 최초 결과를 반환합니다. 카드 이미지는 DB에 저장하지 않고 프론트가 `card_code`로 정적 이미지를 선택합니다.
 
 ### `seller_weekly_schedule`
-`weekly_schedule_id`, `seller_id`, `day_of_week`, `start_time`, `end_time`, `is_active`
+`weekly_schedule_id`, `seller_id`, `day_of_week`, `start_time`, `end_time`, `end_next_day`, `is_active`
 
-`day_of_week`는 월요일 1부터 일요일 7입니다.
+`day_of_week`는 월요일 1부터 일요일 7입니다. `end_next_day=true`이면 `end_time`은 다음 날 시각이므로 `20:00`~익일 `01:00` 같은 운영시간을 저장할 수 있습니다.
 
 ### `seller_holiday`
 `holiday_id`, `seller_id`, `holiday_date`, `reason`, `is_recurring`, `is_active`
@@ -170,6 +174,6 @@ V11은 같은 예약에서 `결제실패`뿐 아니라 `환불완료` 결제도 
 
 ## migration 순서
 
-`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql` → `V9__reservation_change_request_received_at.sql` → `V10__payment_provider.sql` → `V11__allow_payment_after_full_refund.sql` → `V12__customer_point3_payer.sql` → `V13__representative_channels.sql` → `V14__payment_fortune.sql` → `V15__reservation_payment_pending.sql`
+`V1__init_schema.sql` → `V2__screen_based_features.sql` → `V3__switch_notification_channel_to_sms.sql` → `V4__add_product_activation.sql` → `V5__product_topics_and_holidays.sql` → `V6__seller_account_security.sql` → `V7__mock_payment_provider.sql` → `V8__seller_signup_sms_otp.sql` → `V9__reservation_change_request_received_at.sql` → `V10__payment_provider.sql` → `V11__allow_payment_after_full_refund.sql` → `V12__customer_point3_payer.sql` → `V13__representative_channels.sql` → `V14__payment_fortune.sql` → `V15__reservation_payment_pending.sql` → `V16__flexible_availability_and_rejection.sql` → `V17__reservation_integrity_and_snapshots.sql` → `V18__allow_safe_product_deletion.sql`
 
 DB를 새로 만들 때는 Flyway가 이 순서대로 자동 적용합니다. 기존 DB에서 V1만 수동 실행하지 말고 애플리케이션을 통해 전체 migration을 적용해야 합니다.

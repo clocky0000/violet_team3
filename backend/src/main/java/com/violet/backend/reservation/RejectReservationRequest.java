@@ -1,6 +1,7 @@
 package com.violet.backend.reservation;
 
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
 
-public record RejectReservationRequest(@Size(max = 500) String reason) {
+public record RejectReservationRequest(@NotBlank @Size(max = 500) String reason) {
 }

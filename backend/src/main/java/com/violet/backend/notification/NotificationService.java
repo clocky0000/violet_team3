@@ -34,7 +34,14 @@ public class NotificationService {
     public Notification approved(Reservation reservation) { return send(reservation, "예약승인", "예약이 확정되었습니다."); }
 
     @Transactional
-    public Notification rejected(Reservation reservation) { return send(reservation, "예약거절", "예약이 거절되었습니다."); }
+    public Notification rejected(Reservation reservation) { return rejected(reservation, reservation.getRejectedReason()); }
+
+    @Transactional
+    public Notification rejected(Reservation reservation, String reason) {
+        String message = "예약이 거절되었습니다.";
+        if (reason != null && !reason.isBlank()) message += "\n거절 사유: " + reason;
+        return send(reservation, "예약거절", message);
+    }
 
     @Transactional
     public Notification rejectedWithRefund(Reservation reservation, Integer amount, String reason) {

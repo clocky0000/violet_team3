@@ -43,7 +43,9 @@ GET /api/public/sellers/{sellerKey}/page
 GET /api/public/sellers/{sellerKey}/availability?productId=1&productOptionId=2&date=2026-08-30
 ```
 
-서버가 주간 운영시간, 정기 휴무, 활성 임시 휴무, 상품 활성화 여부, 기존 예약을 계산합니다. 각 슬롯은 `date`, 시작 시간 `time`, 종료 시간 `endTime`, `durationMin`, `available`, `reason`을 반환합니다. 프론트는 서버가 반환한 값으로 시작~종료 시간을 표시하고 예약 가능 여부를 자체 하드코딩하지 않습니다.
+서버가 주간 운영시간, 정기 휴무, 활성 임시 휴무, 상품 활성화 여부, 기존 예약을 계산합니다. 각 슬롯은 호환용 `date`, `time`, `endDate`, `endTime`과 날짜를 포함한 `startsAt`, `endsAt`, `durationMin`, `available`, `reason`을 반환합니다. 익일 영업시간 때문에 날짜가 바뀔 수 있으므로 새 프론트는 `startsAt`과 `endsAt`을 우선 사용합니다. 프론트는 서버가 반환한 값으로 시작~종료 시간을 표시하고 예약 가능 여부를 자체 하드코딩하지 않습니다.
+
+예약 시작 시간 간격은 셀러의 모든 활성 시간제 상품에 속한 활성 상담시간 옵션을 기준으로 서버가 계산합니다. 모든 시간이 15의 배수이면 15분 간격, 하나라도 15의 배수가 아니면 10분 간격입니다. 상담시간 자체는 5분 단위로 등록할 수 있지만 MVP의 시작 시간 최소 노출 간격은 10분입니다.
 
 ```json
 { "date": "2026-08-30", "time": "21:15:00", "endTime": "21:45:00", "durationMin": 30, "available": true, "reason": null }
@@ -310,6 +312,8 @@ PATCH  /api/seller/me/products/{productId}/activation
 DELETE /api/seller/me/products/{productId}
 ```
 
+상품 삭제는 진행 중인 예약이 없을 때 실제 삭제합니다. 취소·거절·진행완료 및 결제기한이 지난 미결제 예약은 상품/옵션 FK만 해제하고 예약·결제 이력과 예약 당시 스냅샷을 보존합니다. 결제기한이 남은 `결제대기`, `승인대기`, `예약확정`이 하나라도 있으면 400과 함께 삭제 불가 사유를 반환합니다.
+
 ```json
 {
   "productType": "시간제",
@@ -320,7 +324,7 @@ DELETE /api/seller/me/products/{productId}
   "maxQuestionCount": 0,
   "active": true,
   "options": [
-    { "durationMin": 15, "unitPrice": 15000, "description": "15분 상담", "displayOrder": 1, "active": true },
+    { "id": null, "durationMin": 15, "unitPrice": 15000, "description": "15분 상담", "displayOrder": 1, "active": true },
     { "durationMin": 30, "unitPrice": 30000, "description": "30분 상담", "displayOrder": 2, "active": true }
   ],
   "questions": [],
@@ -333,7 +337,7 @@ DELETE /api/seller/me/products/{productId}
 }
 ```
 
-15/30/60분은 JSON 문자열 하나가 아니라 `options` 배열의 개별 DB row입니다. 질문제는 `questions` 배열과 `maxQuestionCount`를 사용합니다. 질문 항목 구조는 `{ "questionText": "질문", "required": true, "displayOrder": 1, "active": true }`입니다.
+상담 시간은 5~1440분 범위의 5분 단위입니다. 15/30/60분은 JSON 문자열 하나가 아니라 `options` 배열의 개별 DB row입니다. 상품 수정 시 기존 옵션은 응답으로 받은 `id`를 다시 보내야 하며, 신규 옵션만 `id: null`로 보냅니다. 삭제한 옵션은 과거 예약 참조를 위해 서버가 비활성화합니다. 질문제는 `questions` 배열과 `maxQuestionCount`를 사용합니다. 질문 항목 구조는 `{ "questionText": "질문", "required": true, "displayOrder": 1, "active": true }`입니다.
 
 상품 활성화/비활성화:
 
@@ -350,8 +354,11 @@ PATCH /api/seller/me/products/1/activation
 ```http
 GET    /api/seller/me/availability/weekly
 PUT    /api/seller/me/availability/weekly
+GET    /api/seller/me/availability/settings?from=2026-08-01&to=2026-08-31
+GET    /api/seller/me/availability/slot-interval
 GET    /api/seller/me/availability/regular-holidays
 PUT    /api/seller/me/availability/regular-holidays
+PUT    /api/seller/me/availability/regular-holidays/bulk
 DELETE /api/seller/me/availability/regular-holidays/{dayOfWeek}
 GET    /api/seller/me/availability/holidays?from=2026-08-01&to=2026-08-31
 POST   /api/seller/me/availability/holidays
@@ -361,8 +368,8 @@ DELETE /api/seller/me/availability/holidays/{holidayId}
 
 ```json
 [
-  { "dayOfWeek": 1, "startTime": "09:00", "endTime": "18:00" },
-  { "dayOfWeek": 2, "startTime": "09:00", "endTime": "18:00" }
+  { "dayOfWeek": 1, "startTime": "09:00", "endTime": "18:00", "endNextDay": false },
+  { "dayOfWeek": 2, "startTime": "20:00", "endTime": "01:00", "endNextDay": true }
 ]
 ```
 
@@ -374,7 +381,11 @@ DELETE /api/seller/me/availability/holidays/{holidayId}
 { "holidayDate": "2026-08-15", "reason": "임시 휴무", "recurring": false, "active": true }
 ```
 
-`dayOfWeek`는 월요일 1부터 일요일 7입니다. 활성 정기 휴무와 활성 임시 휴무는 공개 슬롯에서 서버가 자동 차단합니다.
+`dayOfWeek`는 월요일 1부터 일요일 7입니다. 활성 정기 휴무와 활성 임시 휴무는 시간제 슬롯과 질문제 예약 날짜에서 서버가 자동 차단합니다.
+
+정기 휴무 복수 선택은 `{ "daysOfWeek": [1, 5] }`를 `/regular-holidays/bulk`로 보내 전체 교체합니다. `availability/settings`는 주간 시간, 정기·임시 휴무와 `slotIntervalMin`을 한 번에 반환하므로 통합 설정 화면에서 사용합니다.
+
+운영시간 축소나 휴무 활성화로 `결제대기`, `승인대기`, `예약확정` 상태의 기존 예약이 무효화될 경우 서버는 400으로 저장을 거절합니다. 프론트는 응답 메시지를 보여주고 해당 예약을 먼저 처리하도록 안내해야 합니다. 서버가 기존 예약을 자동 취소하지는 않습니다.
 
 ## 셀러 예약·타임테이블·알림 API
 
@@ -382,7 +393,8 @@ DELETE /api/seller/me/availability/holidays/{holidayId}
 GET  /api/seller/me/timetable?from=2026-08-01&to=2026-08-31&status=승인대기
 GET  /api/seller/me/questions?from=2026-08-01&to=2026-08-31&status=승인대기
 GET  /api/seller/me/reservations/{reservationId}
-GET  /api/seller/me/timetable
+GET  /api/seller/me/reservation-applications?status=승인대기&productType=시간제&page=0&size=20
+GET  /api/seller/me/request-summary
 POST /api/seller/me/reservations/{reservationId}/approve
 POST /api/seller/me/reservations/{reservationId}/reject
 POST /api/seller/me/reservations/{reservationId}/complete
@@ -393,7 +405,11 @@ POST /api/seller/me/change-requests/{changeRequestId}/decision
 
 승인 body: `{ "reason": null }`
 
-거절 body: `{ "reason": "일정상담 불가" }`
+구조화된 거절 body: `{ "reasonCode": "TIME_UNAVAILABLE", "message": "21시 이후에는 상담 가능합니다." }`
+
+`reasonCode`는 `TIME_UNAVAILABLE`, `CANNOT_PROCEED`, `OTHER` 중 하나입니다. `OTHER`는 `message`가 필수입니다. 기존 `{ "reason": "일정상담 불가" }` 형식도 호환됩니다. 거절 사유와 메시지는 결제 여부와 관계없이 고객 알림에 포함됩니다.
+
+`request-summary` 응답은 `{ "pendingReservationCount": 2, "pendingCancellationCount": 2 }`이고, 상단 두 탭의 배지에 사용합니다. `reservation-applications`는 `items`, `page`, `size`, `totalElements`, `totalPages`를 반환하며 기본 상태는 `승인대기`입니다. 각 item에는 `reservationId`, `status`, `statusLabel`, `productType`, `productName`, `reservedDate`, `reservedTime`, `durationMin`, `questionCount`, `contactMethod`, `requestedAt`이 포함됩니다. 상세 화면은 item의 `reservationId`로 기존 예약 상세 API를 호출합니다.
 
 변경 요청 결정 body: `{ "decision": "승인", "reason": "변경 가능합니다." }`
 
@@ -470,12 +486,17 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 | GET/POST | /api/seller/me/products |
 | PUT/DELETE | /api/seller/me/products/{productId} |
 | PATCH | /api/seller/me/products/{productId}/activation |
+| GET | /api/seller/me/availability/settings |
+| GET | /api/seller/me/availability/slot-interval |
 | GET/PUT | /api/seller/me/availability/weekly |
 | GET/POST | /api/seller/me/availability/holidays |
 | PATCH | /api/seller/me/availability/holidays/{holidayId}/activation |
 | DELETE | /api/seller/me/availability/holidays/{holidayId} |
 | GET/PUT | /api/seller/me/availability/regular-holidays |
+| PUT | /api/seller/me/availability/regular-holidays/bulk |
 | DELETE | /api/seller/me/availability/regular-holidays/{dayOfWeek} |
+| GET | /api/seller/me/reservation-applications |
+| GET | /api/seller/me/request-summary |
 | GET | /api/seller/me/timetable |
 | GET | /api/seller/me/questions |
 | GET | /api/seller/me/reservations/{reservationId} |
@@ -520,7 +541,7 @@ SOLAPI_SMS_AUTO_TYPE_DETECT=true
 
 productType, name, unitPrice, durationMin, description, maxQuestionCount, active, options, questions, subjectEnabled, currentSituationEnabled, topics
 
-- options[]: durationMin, unitPrice, description, displayOrder, active
+- options[]: id(수정 시 기존 옵션만), durationMin, unitPrice, description, displayOrder, active
 - questions[]: questionText, required, displayOrder, active
 - topics[]: topicCode, label, displayOrder, active
 - 상품 수정은 전체 상품 PUT입니다. 옵션/질문/주제 개별 수정 endpoint는 없고 상품 PUT의 배열로 함께 저장합니다.
@@ -575,7 +596,9 @@ productId, productOptionId, customerName, contactMethod, contactValue, notifyPho
 - 시간제는 productOptionId, reservedTime, durationMin을 사용하고 questionCount는 null입니다.
 - 질문제는 questionCount, questionContents를 사용하고 reservedTime, durationMin은 null입니다.
 - questionContents는 질문 개수와 같은 길이의 배열입니다.
+- questionContents 각 항목은 중복되지 않은 1부터 questionCount까지의 no와 공백이 아닌 content가 필수이며, content는 2000자 이내입니다.
 - preQuestionAnswers는 사전 질문 답변 배열이며 no와 answer 또는 content를 사용할 수 있습니다.
+- 생성 응답의 estimatedAmount, paymentExpiresAt, accessTokenExpiresAt은 서버가 확정한 값입니다. 프론트에서 상품 가격을 다시 계산해 결제 금액으로 사용하지 않습니다.
 
 ### 결제 요청
 
@@ -588,12 +611,21 @@ productId, productOptionId, customerName, contactMethod, contactValue, notifyPho
 ### 응답 주요 필드
 
 - 상품 응답: productId, productType, name, durationMin, unitPrice, description, displayOrder, maxQuestionCount, active, subjectEnabled, currentSituationEnabled, options, questions, topics
-- 예약 가능 시간: date, time, endTime, durationMin, available, reason
+- 예약 가능 시간: date, time, endDate, endTime, startsAt, endsAt, durationMin, available, reason
+- 질문제 예약 가능 날짜: `GET /api/public/sellers/{key}/available-dates?productId={id}&from=YYYY-MM-DD&to=YYYY-MM-DD`. 응답은 date, available, reason이며 최대 63일 범위입니다.
 - 공개 문의 채널: type, label, url, representative
-- 예약 상세: reservationId, orderCode, status, statusLabel, 고객/상품/예약일시, questionCount, questions, preQuestionAnswers, topicCode, topicOther, currentSituation, customerMemo, 연락처, rejectedReason, cancelReason, requestedAt, approvedAt, changeRequests
+- 예약 상세: reservationId, orderCode, status, statusLabel, 고객/상품/예약일시, questionCount, questions, preQuestionAnswers, topicCode, topicOther, currentSituation, customerMemo, 연락처, rejectedReason, rejectionReasonCode, rejectionMessage, rejectedAt, cancelReason, requestedAt, approvedAt, estimatedAmount, paymentExpiresAt, accessTokenExpiresAt, changeRequests
 - 계정: sellerId, phoneNumber, displayName, joinedAt
 - 알림: reservationId, recipientPhone, channel, type, templateId, payload, status, providerMessageId, failureMessage, attempts, requestedAt, sentAt
 
 ### 시간 옵션
 
 시간제 상품의 시간과 가격은 `GET /api/seller/me/products` 및 `GET /api/public/sellers/{key}/page` 응답의 `options` 배열을 사용합니다. 각 항목은 `id`, `durationMin`, `unitPrice`, `description`, `active`를 가지며, 고객 예약 요청에서는 선택한 옵션의 `id`를 `productOptionId`로 보냅니다. 15/30/60분을 프론트에 고정하지 않습니다.
+
+## 예약 무결성 규칙
+
+- 과거 날짜·시간은 가능 시간 조회와 예약 생성/수정 양쪽에서 거절합니다.
+- 시간제 가능 시간 API에 질문제 상품을 넣으면 400이며, 질문제는 available-dates API를 사용합니다.
+- 결제 대기 슬롯은 기본 15분(`RESERVATION_PAYMENT_HOLD_MINUTES`) 동안만 점유합니다. 만료된 예약은 슬롯 충돌 계산에서 제외되고 결제 세션 생성/승인이 거절됩니다.
+- 상품명·유형·옵션 설명·결제 금액은 예약 생성/수정 시 스냅샷으로 저장되므로 이후 상품 편집이 과거 예약과 결제 금액을 바꾸지 않습니다.
+- 예약 링크는 `APP_ACCESS_TOKEN_TTL_MINUTES`가 지난 뒤 조회·수정·결제에 사용할 수 없습니다.

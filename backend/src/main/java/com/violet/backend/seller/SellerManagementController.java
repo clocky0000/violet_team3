@@ -45,11 +45,14 @@ public class SellerManagementController {
 
     @GetMapping("/availability/weekly") public List<WeeklySchedule> schedules() { return service.schedules(id()); }
     @PutMapping("/availability/weekly") public List<WeeklySchedule> schedules(@Valid @RequestBody List<SellerManagementDtos.ScheduleRequest> r) { return service.replaceSchedules(id(), r); }
+    @GetMapping("/availability/settings") public AvailabilityDtos.SettingsResponse availabilitySettings(@RequestParam LocalDate from, @RequestParam LocalDate to) { return service.availabilitySettings(id(), from, to); }
+    @GetMapping("/availability/slot-interval") public AvailabilityDtos.SlotIntervalResponse slotInterval() { return service.slotInterval(id()); }
     @GetMapping("/availability/holidays") public List<Holiday> holidays(@RequestParam LocalDate from, @RequestParam LocalDate to) { return service.holidays(id(), from, to); }
     @PostMapping("/availability/holidays") public Holiday addHoliday(@Valid @RequestBody SellerManagementDtos.HolidayRequest r) { return service.addHoliday(id(), r); }
     @PatchMapping("/availability/holidays/{holidayId}/activation") public Holiday holidayActivation(@PathVariable Long holidayId, @Valid @RequestBody SellerManagementDtos.ActivationRequest r) { return service.setHolidayActive(id(), holidayId, r.active()); }
     @DeleteMapping("/availability/holidays/{holidayId}") public void deleteHoliday(@PathVariable Long holidayId) { service.deleteHoliday(id(), holidayId); }
     @GetMapping("/availability/regular-holidays") public List<RecurringHoliday> recurringHolidays() { return service.recurringHolidays(id()); }
     @PutMapping("/availability/regular-holidays") public RecurringHoliday recurringHoliday(@Valid @RequestBody SellerManagementDtos.RegularHolidayRequest r) { return service.saveRecurringHoliday(id(), r); }
+    @PutMapping("/availability/regular-holidays/bulk") public List<RecurringHoliday> recurringHolidays(@Valid @RequestBody AvailabilityDtos.RegularHolidaysBulkRequest r) { return service.replaceRecurringHolidays(id(), r); }
     @DeleteMapping("/availability/regular-holidays/{dayOfWeek}") public void deleteRecurringHoliday(@PathVariable short dayOfWeek) { service.deleteRecurringHoliday(id(), dayOfWeek); }
 }

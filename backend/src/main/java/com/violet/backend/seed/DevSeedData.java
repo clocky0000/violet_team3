@@ -118,8 +118,9 @@ public class DevSeedData implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         Seller existingSeller = sellers.findByPhoneNumber(SEED_PHONE).orElse(null);
         if (existingSeller != null) {
+            upgradeExistingSeed(existingSeller);
             seedPayments(existingSeller.getSellerId());
-            log.info("개발용 seed가 이미 존재하여 누락된 결제 데이터만 확인했습니다. phone={}", SEED_PHONE);
+            log.info("개발용 seed를 최신 시나리오로 보강했습니다. phone={}", SEED_PHONE);
             return;
         }
 
@@ -155,9 +156,11 @@ public class DevSeedData implements ApplicationRunner {
     }
 
     private void seedAvailability(Long sellerId) {
-        for (short day = 1; day <= 6; day++) {
+        for (short day = 1; day <= 4; day++) {
             schedules.save(WeeklySchedule.create(sellerId, day, LocalTime.of(10, 0), LocalTime.of(22, 0)));
         }
+        schedules.save(WeeklySchedule.create(sellerId, (short) 5, LocalTime.of(20, 0), LocalTime.of(1, 0), true));
+        schedules.save(WeeklySchedule.create(sellerId, (short) 6, LocalTime.of(10, 0), LocalTime.of(22, 0)));
         recurringHolidays.save(RecurringHoliday.create(sellerId, (short) 7, "매주 일요일 정기 휴무", true));
         holidays.save(Holiday.create(sellerId, LocalDate.now().plusDays(14), "개발용 임시 휴무", false, true));
     }
@@ -170,6 +173,7 @@ public class DevSeedData implements ApplicationRunner {
         options.save(ProductOption.create(product.getProductId(), (short) 15, 15000, "15분 상담", (short) 0, true));
         options.save(ProductOption.create(product.getProductId(), (short) 30, 30000, "30분 상담", (short) 1, true));
         options.save(ProductOption.create(product.getProductId(), (short) 60, 60000, "60분 상담", (short) 2, true));
+        options.save(ProductOption.create(product.getProductId(), (short) 20, 20000, "20분 유연 상담", (short) 3, true));
         seedQuestionsAndTopics(product.getProductId());
         return product;
     }
@@ -223,6 +227,12 @@ public class DevSeedData implements ApplicationRunner {
         logReservation(questionConfirmed);
         logReservation(questionCompleted);
         logReservation(cancellationReservation);
+
+        Reservation rejected = createReservation(sellerId, questionProduct, "VLT-DEV-Q-REJECT", "윤라임", "카톡", "lime123", saturday, null, null, (short) 1, questionContents("현재 관계의 흐름을 알고 싶어요."), "연애운", "", "거절 사유 표시 테스트 예약입니다.", 7000, "구조화된 거절 사유 예시");
+        rejected.paymentCompleted();
+        rejected.reject("TIME_UNAVAILABLE", "해당 시간은 어렵지만, 21시 이후에는 상담 가능합니다.", "해당 시간에 상담이 어려워요: 해당 시간은 어렵지만, 21시 이후에는 상담 가능합니다.");
+        reservations.save(rejected);
+        logReservation(rejected);
     }
 
     private void seedPayments(Long sellerId) {
@@ -233,6 +243,7 @@ public class DevSeedData implements ApplicationRunner {
 
         reservations.findBySellerIdOrderByRequestedAtDesc(sellerId).stream()
                 .filter(reservation -> amounts.containsKey(reservation.getOrderCode()))
+                .filter(reservation -> reservation.getProductId() != null)
                 .filter(reservation -> !List.of("거절", "고객취소", "진행완료").contains(reservation.getStatus()))
                 .filter(reservation -> payments.findTopByReservationIdOrderByCreatedAtDesc(
                         reservation.getReservationId()).isEmpty())
@@ -259,10 +270,13 @@ public class DevSeedData implements ApplicationRunner {
                                           String topicCode, String topicOther, String situation, int amount, String memo) {
         String phone = contactMethod.equals("전화") ? contactValue.replaceAll("[^0-9]", "") : "010-9000-9999";
         Customer customer = customers.findByPhoneNumber(phone).orElseGet(() -> customers.save(Customer.create(phone)));
-        JsonNode answers = preQuestionAnswers();
+        JsonNode answers = preQuestionAnswers(product);
         Reservation reservation = Reservation.create(customer.getCustomerId(), sellerId, product.getProductId(),
                 optionId(product, duration), orderCode, customerName, contactMethod, contactValue, "01090009999",
                 date, time, duration, questionCount, questionContents, topicCode, topicOther, situation, answers, memo);
+        ProductOption option = optionId(product, duration) == null ? null : options.findById(optionId(product, duration)).orElse(null);
+        reservation.applySnapshot(product.getProductType(), product.getName(), option == null ? null : option.getDescription(),
+                amount, LocalDateTime.now().plusMinutes(15));
         reservation.setAccessTokenHash(access.hash(links.token(orderCode)));
         Reservation saved = reservations.saveAndFlush(reservation);
         return saved;
@@ -298,11 +312,42 @@ public class DevSeedData implements ApplicationRunner {
         return result;
     }
 
-    private ArrayNode preQuestionAnswers() {
+    private ArrayNode preQuestionAnswers(Product product) {
         ArrayNode result = mapper.createArrayNode();
-        result.add(object("no", 1, "answer", "상담 전에 미리 작성한 답변입니다."));
-        result.add(object("no", 2, "answer", "현재 상황과 고민을 자세히 적었습니다."));
+        List<ProductQuestion> productQuestions = questions.findByProductIdAndActiveTrueOrderByDisplayOrderAsc(product.getProductId());
+        if (!productQuestions.isEmpty()) result.add(preAnswer(1, productQuestions.get(0), "상담 전에 미리 작성한 답변입니다."));
+        if (productQuestions.size() > 1) result.add(preAnswer(2, productQuestions.get(1), "현재 상황과 고민을 자세히 적었습니다."));
         return result;
+    }
+
+    private ObjectNode preAnswer(int no, ProductQuestion question, String answer) {
+        return mapper.createObjectNode().put("no", no).put("questionId", question.getId())
+                .put("questionText", question.getQuestionText()).put("answer", answer);
+    }
+
+    private void upgradeExistingSeed(Seller seller) {
+        Long sellerId = seller.getSellerId();
+        Product timeProduct = products.findBySellerIdOrderByDisplayOrderAsc(sellerId).stream()
+                .filter(product -> "시간제".equals(product.getProductType())).findFirst().orElse(null);
+        Product questionProduct = products.findBySellerIdOrderByDisplayOrderAsc(sellerId).stream()
+                .filter(product -> "질문제".equals(product.getProductType())).findFirst().orElse(null);
+        if (timeProduct != null && options.findByProductIdAndActiveTrueOrderByDisplayOrderAsc(timeProduct.getProductId()).stream()
+                .noneMatch(option -> option.getDurationMin() == 20)) {
+            options.save(ProductOption.create(timeProduct.getProductId(), (short) 20, 20000, "20분 유연 상담", (short) 3, true));
+        }
+        schedules.findBySellerIdAndActiveTrueOrderByDayOfWeekAscStartTimeAsc(sellerId).stream()
+                .filter(schedule -> schedule.getDayOfWeek() == 5).findFirst()
+                .ifPresent(schedule -> schedule.update(LocalTime.of(20, 0), LocalTime.of(1, 0), true));
+        if (questionProduct != null && reservations.findByOrderCode("VLT-DEV-Q-REJECT").isEmpty()) {
+            Reservation rejected = createReservation(sellerId, questionProduct, "VLT-DEV-Q-REJECT", "윤라임", "카톡", "lime123",
+                    nextDate(LocalDate.now(), 6, 1), null, null, (short) 1,
+                    questionContents("현재 관계의 흐름을 알고 싶어요."), "연애운", "", "거절 사유 표시 테스트 예약입니다.", 7000, "구조화된 거절 사유 예시");
+            rejected.paymentCompleted();
+            rejected.reject("TIME_UNAVAILABLE", "해당 시간은 어렵지만, 21시 이후에는 상담 가능합니다.", "해당 시간에 상담이 어려워요: 해당 시간은 어렵지만, 21시 이후에는 상담 가능합니다.");
+        }
+        reservations.findBySellerIdOrderByRequestedAtDesc(sellerId).stream()
+                .filter(reservation -> reservation.getOrderCode().startsWith("VLT-DEV-"))
+                .forEach(reservation -> reservation.setAccessTokenHash(access.hash(links.token(reservation.getOrderCode()))));
     }
 
     private ObjectNode object(String key1, int value1, String key2, String value2) {

@@ -24,12 +24,14 @@ import com.violet.backend.reservation.repository.ReservationRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -48,6 +50,8 @@ public class PaymentService {
     private final PaymentGatewayRegistry gateways;
     private final ReservationAccessService reservationAccess;
     private final TransactionTemplate refundTransactions;
+    @Value("${reservation.payment-hold-minutes:15}")
+    private long paymentHoldMinutes = 15;
 
     public PaymentService(PaymentRepository paymentRepository, PaymentRefundRepository refundRepository,
                           ReservationRepository reservationRepository, CustomerRepository customerRepository,
@@ -74,6 +78,9 @@ public class PaymentService {
         if (!List.of("결제대기", "승인대기").contains(reservation.getStatus())) {
             throw new BadRequestException("결제 가능한 상태의 예약만 결제할 수 있습니다.");
         }
+        if (reservation.isPaymentExpired(LocalDateTime.now())) {
+            throw new BadRequestException("예약 결제 시간이 만료되었습니다. 예약 가능 시간을 다시 선택해 주세요.");
+        }
 
         Payment existing = findPaymentForReservationForUpdate(request.reservationId());
         if (existing != null && !List.of("결제실패", "환불완료").contains(existing.getStatus())) {
@@ -85,12 +92,14 @@ public class PaymentService {
         Product product = productRepository.findById(reservation.getProductId())
                 .orElseThrow(() -> new NotFoundException("상품을 찾을 수 없습니다: " + reservation.getProductId()));
         int amount = calculateAmount(product, reservation);
+        String productName = reservation.getProductNameSnapshot() == null ? product.getName() : reservation.getProductNameSnapshot();
+        reservation.renewPaymentDeadline(LocalDateTime.now().plusMinutes(paymentHoldMinutes));
         PaymentGateway paymentGateway = gateways.activeGateway();
-        PaymentGatewayDtos.Session session = paymentGateway.createSession(amount, product.getName());
+        PaymentGatewayDtos.Session session = paymentGateway.createSession(amount, productName);
         validateSession(session, amount, paymentGateway.provider());
 
         Payment payment = Payment.created(reservation.getReservationId(), paymentGateway.provider(), session.id(),
-                session.clientId(), product.getName(), amount);
+                session.clientId(), productName, amount);
         payment.applySession(session.clientId(), session.supplyAmount(), session.vat(), session.taxFreeAmount(),
                 session.taxationType(), session.tradeOpt());
         applySavedCustomerPayer(payment, reservation);
@@ -109,6 +118,9 @@ public class PaymentService {
         }
         if (!List.of("결제대기", "승인대기").contains(reservation.getStatus())) {
             throw new BadRequestException("결제 가능한 상태의 예약만 결제를 승인할 수 있습니다.");
+        }
+        if (reservation.isPaymentExpired(LocalDateTime.now())) {
+            throw new BadRequestException("예약 결제 시간이 만료되었습니다. 새 예약으로 다시 진행해 주세요.");
         }
         if (!payment.getSessionId().equals(request.sessionId())) {
             throw new BadRequestException("결제 세션 ID가 결제 기록과 일치하지 않습니다.");
@@ -597,6 +609,7 @@ public class PaymentService {
     }
 
     private int calculateAmount(Product product, Reservation reservation) {
+        if (reservation.getPriceSnapshot() != null) return reservation.getPriceSnapshot();
         if ("질문제".equals(product.getProductType())) {
             if (reservation.getQuestionCount() == null || reservation.getQuestionCount() <= 0) {
                 throw new BadRequestException("질문제 예약의 질문 수가 없습니다.");
